@@ -74,6 +74,46 @@ router.post('/recs', async (req, res) => {
       .find((w) => normaliseTitle(w.title) === normaliseTitle(title))
     : null
 
+  /*
+   * Already on the list?
+   *
+   * Nothing stopped the same film being added twice, and nothing anywhere
+   * said it was there already — so Wild Horse Nine sat on the list twice,
+   * three weeks apart, and The Odyssey and Wildwood with it. Adding
+   * something you have already noted down is not a new note; it is the same
+   * note, and you are told so.
+   *
+   * A year within one of the stored one counts as the same film: a listing
+   * site's year and a release year disagree often enough to matter, and two
+   * genuinely different films of the same name in consecutive years are
+   * rarer than that disagreement.
+   */
+  const norm = normaliseTitle(title)
+  const sameTitle = all(
+    "SELECT * FROM recs WHERE ifnull(type, '') = ? AND status IN ('open', 'dismissed')",
+    type || '',
+  ).filter((r) => normaliseTitle(r.title) === norm
+    && (!year || !r.year || Math.abs(Number(r.year) - Number(year)) <= 1))
+
+  const alreadyOpen = sameTitle.find((r) => r.status === 'open')
+  if (alreadyOpen) {
+    return res.json({ ...recOf(alreadyOpen), alreadyThere: true })
+  }
+
+  /*
+   * Turned down before and wanted now: the same note, picked back up. A
+   * second row would leave the dismissal behind to be re-offered as a
+   * suggestion, since the engine skips anything it has been told about.
+   */
+  const dismissed = sameTitle[0]
+  if (dismissed) {
+    run("UPDATE recs SET status = 'open', acted_at = NULL, added_at = ? WHERE id = ?", today(), dismissed.id)
+    return res.json({
+      ...recOf(get('SELECT * FROM recs WHERE id = ?', dismissed.id)),
+      reopened: true,
+    })
+  }
+
   const stmt = run(
     `INSERT INTO recs (user_id, work_id, type, title, year, creators, poster_url, recommender, source_url, note, priority, status, origin, added_at)
      VALUES (?,?,?,?,?,?,?,?,?,?,?,'open','manual',?)`,

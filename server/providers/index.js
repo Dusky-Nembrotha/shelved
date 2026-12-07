@@ -45,7 +45,30 @@ export async function screenRatings({ imdbId, title, year, type }) {
       url: local.url,
     })
   }
-  return { ratings: out, imdbId: found?.imdbId ?? null }
+
+  /*
+   * No score is not the same as no page.
+   *
+   * A film in its first fortnight has a rating on imdb.com and none in
+   * either of the places we can read: the downloaded dataset is a snapshot,
+   * and OMDb answers for the film while leaving imdbRating as N/A. Hexed
+   * came out on the 26th of November with 69% at Rotten Tomatoes, an IMDb
+   * id sitting right there in the TMDB record, and no way through to IMDb
+   * at all. So where the id is known the link is offered regardless, and
+   * the page says what it is: a link, not a rating.
+   */
+  const id = found?.imdbId || imdbId || null
+  if (id && !out.some((r) => r.source === 'IMDb')) {
+    out.push({
+      source: 'IMDb',
+      score: null,
+      scale: 10,
+      display: null,
+      votes: null,
+      url: `https://www.imdb.com/title/${id}/`,
+    })
+  }
+  return { ratings: out, imdbId: id }
 }
 
 export function providersFor(type) {

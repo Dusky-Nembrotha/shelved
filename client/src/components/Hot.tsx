@@ -133,14 +133,16 @@ export function Hot({ type, genre = null, onGenre }: {
   async function add(item: HotItem) {
     setBusy(item.title)
     try {
-      await api.post('/recs', {
+      const res = await api.post<{ alreadyThere?: boolean; reopened?: boolean }>('/recs', {
         type: item.type, title: item.title, year: item.year,
         creators: item.creators, poster_url: item.poster_url,
         note: 'Trending',
         // The chart already carried the artwork and the credits.
         enrichNow: !item.poster_url,
       })
-      toast(`${item.title} added to ${meta.planned.toLowerCase()}`)
+      toast(res?.alreadyThere
+        ? `${item.title} was already on your ${meta.planned.toLowerCase()} list`
+        : `${item.title} added to ${meta.planned.toLowerCase()}`)
       setAdded((a) => ({ ...a, [item.title]: true }))
       void refresh()
     } catch (err) { toast((err as Error).message, 'error') }

@@ -64,6 +64,8 @@ export function Preview({ target, onClose, onLogged }: {
   const { data, loading } = useFetch<{
     found: boolean
     work_id: number | null
+    /** Already on the to-watch list, so adding it again would duplicate it. */
+    on_list: boolean
     preview: PreviewBody
     watch: { stream?: Provider[]; rent?: Provider[]; buy?: Provider[]; free?: Provider[]; link?: string } | null
     /** Shops that sell the audiobook, in the region you have set. */
@@ -83,7 +85,7 @@ export function Preview({ target, onClose, onLogged }: {
     setBusy(true)
     try {
       if (mode === 'planned') {
-        await api.post('/recs', {
+        const res = await api.post<{ alreadyThere?: boolean; reopened?: boolean }>('/recs', {
           type: target.type,
           title: p?.title ?? target.title,
           year: p?.year ?? target.year ?? null,
@@ -97,7 +99,13 @@ export function Preview({ target, onClose, onLogged }: {
            */
           enrichNow: false,
         })
-        toast(`${p?.title ?? target.title} added to ${meta.planned.toLowerCase()}`)
+        /* The server dedupes, so the message has to be able to say so. */
+        const name = p?.title ?? target.title
+        toast(res?.alreadyThere
+          ? `${name} was already on your ${meta.planned.toLowerCase()} list`
+          : res?.reopened
+            ? `${name} is back on your ${meta.planned.toLowerCase()} list`
+            : `${name} added to ${meta.planned.toLowerCase()}`)
       } else {
         const res = await api.post<{ work: { id: number; title: string }; entry_id: number }>('/log', {
           work: {
@@ -185,8 +193,13 @@ export function Preview({ target, onClose, onLogged }: {
         ) : (
           <>
             <button className="btn btn--ghost" onClick={onClose}>Close</button>
-            <button className="btn" disabled={busy || loading} onClick={() => add('planned')}>
-              {meta.planned}
+            <button
+              className="btn"
+              disabled={busy || loading || Boolean(data?.on_list)}
+              onClick={() => add('planned')}
+              title={data?.on_list ? `Already on your ${meta.planned.toLowerCase()} list` : undefined}
+            >
+              {data?.on_list ? `On your ${meta.planned.toLowerCase()} list` : meta.planned}
             </button>
             <button className="btn btn--primary" disabled={busy || loading} onClick={() => add('done')}>
               <Icon name="check" size={14} /> {meta.verb}
@@ -216,6 +229,9 @@ export function Preview({ target, onClose, onLogged }: {
                 <span className="u-row u-wrap" style={{ gap: 8 }}>
                   <span className="pill" style={{ color: meta.hue }}>{meta.singular}</span>
                   {data?.work_id && <span className="pill pill--good">Already yours</span>}
+                  {!data?.work_id && data?.on_list && (
+                    <span className="pill pill--good">On your {meta.planned.toLowerCase()} list</span>
+                  )}
                 </span>
                 {/* The people are a way in, not just a label. */}
                 {(p?.creators ?? []).length > 0 && (
@@ -283,7 +299,13 @@ export function Preview({ target, onClose, onLogged }: {
               </p>
             ) : null}
 
-            {/* What everyone else made of it. */}
+            {/*
+              * What everyone else made of it — and, where there is no score
+              * yet, a way through to the page that will have one. A film in
+              * its first fortnight is rated on imdb.com and nowhere we can
+              * read it, which used to mean no IMDb anything at all; the work
+              * page has always offered the bare link, and now so does this.
+              */}
             {data?.ratings?.length ? (
               <div className="pubratings">
                 {data.ratings.filter((r) => r.display).map((r) => (
@@ -296,6 +318,19 @@ export function Preview({ target, onClose, onLogged }: {
                         <span className="pubratings__score u-tnum">{r.display}</span>
                         <span className="pubratings__src">{r.source}</span>
                       </span>
+                ))}
+                {data.ratings.filter((r) => !r.display && r.url).map((r) => (
+                  <a
+                    key={r.source}
+                    className="pubrating pubrating--link"
+                    href={r.url!}
+                    target="_blank"
+                    rel="noreferrer"
+                    title={`No score yet — open ${r.source}`}
+                  >
+                    <span className="pubratings__src">{r.source}</span>
+                    <Icon name="external" size={11} />
+                  </a>
                 ))}
               </div>
             ) : null}

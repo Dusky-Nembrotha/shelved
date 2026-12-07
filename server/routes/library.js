@@ -1316,9 +1316,23 @@ router.get('/preview', async (req, res) => {
 
   const owned = ownedIndex()
 
+  /*
+   * Already noted down? The sheet is where "to watch" gets pressed, so it is
+   * where being told matters: without this you could add the same film from
+   * the chart, the suggestions and the search box and get three of it.
+   */
+  const listTitle = normaliseTitle(found?.title || title)
+  const listYear = found?.year ?? year
+  const onList = all(
+    "SELECT id, title, year FROM recs WHERE ifnull(type, '') = ? AND status = 'open'",
+    type,
+  ).find((r) => normaliseTitle(r.title) === listTitle
+    && (!listYear || !r.year || Math.abs(Number(r.year) - Number(listYear)) <= 1))
+
   res.json({
     found: Boolean(found),
     work_id: mine?.id ?? null,
+    on_list: Boolean(onList),
     watch: watch || null,
     /*
      * The shops, for the one medium you cannot stream from a library card and
