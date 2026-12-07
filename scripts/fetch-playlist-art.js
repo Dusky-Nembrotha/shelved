@@ -105,6 +105,27 @@ function looksLike(hit, wantAlbum, wantArtist) {
   return titleOk && (byline.includes(wantArtist) || wantArtist.includes(byline))
 }
 
+/**
+ * Is the catalogue refusing us, or does it simply not have this record?
+ *
+ * The two look identical from here — both are an empty result — and telling
+ * them apart matters: treating a miss as a throttle sent the run to sleep
+ * for sixteen minutes at a time, and it spent a fortnight on fifty-nine
+ * albums. So when a run of lookups comes back empty, something certain is
+ * asked for. If Master of Puppets comes back, the empties were real.
+ */
+async function catalogueIsAnswering() {
+  if (useMb) {
+    const hits = await mb.searchAlbums('Metallica Master of Puppets', 3).catch(() => [])
+    if (hits.length) return true
+  }
+  if (useApple) {
+    const hits = await itunes.search('album', 'Metallica Master of Puppets', 3).catch(() => [])
+    if (hits.length) return true
+  }
+  return false
+}
+
 /** The sleeve for one album, from whichever catalogue has it. */
 async function coverFor(job) {
   const wantAlbum = normaliseTitle(job.album)
@@ -158,8 +179,20 @@ while (queue.length) {
    * only symptom there is.
    */
   if (!cover.answered) {
+    /*
+     * Five empties in a row is either a throttle or five obscure records.
+     * Ask the canary: if the catalogue is fine, these were misses and the
+     * run carries on rather than sleeping through the afternoon.
+     */
+    if (++dry >= 5 && await catalogueIsAnswering()) {
+      dry = 0
+      backoffs = 0
+      missed++
+      done++
+      continue
+    }
     queue.unshift(job)
-    if (++dry >= 5) {
+    if (dry >= 5) {
       /*
        * Back off further every time, up to half an hour. Apple's throttle
        * lasts as long as it lasts, and asking every two minutes whether it
