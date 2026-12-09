@@ -1333,6 +1333,7 @@ router.get('/preview', async (req, res) => {
     found: Boolean(found),
     work_id: mine?.id ?? null,
     on_list: Boolean(onList),
+    list_id: onList?.id ?? null,
     watch: watch || null,
     /*
      * The shops, for the one medium you cannot stream from a library card and
@@ -1662,8 +1663,15 @@ router.post('/log', (req, res) => {
     consumed_on === undefined ? today() : consumed_on || null,
     is_repeat ? 1 : 0, season ?? null, progress || null, review || null, notes || null,
     JSON.stringify(tags || []),
-    // Only books have a format; everything else is taken in one way.
-    ['book', 'audiobook', 'both'].includes(format) ? format : null,
+    /*
+     * Only books have a format; everything else is taken in one way. And an
+     * audiobook always has one, whatever the caller remembered to send:
+     * works are stored as books, so an entry with no format is a book you
+     * read, and the audiobook shelf never sees it.
+     */
+    ['book', 'audiobook', 'both'].includes(format)
+      ? format
+      : (work?.type === 'audiobook' ? 'audiobook' : null),
   )
   // Logging something answers any outstanding recommendation for it.
   const w = get('SELECT type, title FROM works WHERE id = ?', id)

@@ -47,11 +47,13 @@ interface PreviewBody {
  * deciding. This fetches the same details a work page would show, without
  * adding anything to the library.
  */
-export function Preview({ target, onClose, onLogged }: {
+export function Preview({ target, onClose, onLogged, onRemoved }: {
   target: PreviewTarget
   onClose: () => void
   /** Told what was created, so the caller can offer a rating and a date. */
   onLogged?: (thing: { workId: number; entryId: number | null; title: string; type: MediaType; consumedOn: string | null }) => void
+  /** Told when it was taken off the to-watch list, so the list can redraw. */
+  onRemoved?: () => void
 }) {
   const meta = SECTION_META[target.type]
   const navigate = useNavigate()
@@ -66,6 +68,8 @@ export function Preview({ target, onClose, onLogged }: {
     work_id: number | null
     /** Already on the to-watch list, so adding it again would duplicate it. */
     on_list: boolean
+    /** Which note it is, so the sheet can take it off again. */
+    list_id: number | null
     preview: PreviewBody
     watch: { stream?: Provider[]; rent?: Provider[]; buy?: Provider[]; free?: Provider[]; link?: string } | null
     /** Shops that sell the audiobook, in the region you have set. */
@@ -80,6 +84,26 @@ export function Preview({ target, onClose, onLogged }: {
   )
 
   const p = data?.preview
+
+  /*
+   * Off the list again.
+   *
+   * The sheet could put something on the list and say it was already there,
+   * and offered no way back off it — so a board game added by mistake could
+   * only be removed from the list page, if you worked out that the cross
+   * meant that.
+   */
+  async function removeFromList() {
+    setBusy(true)
+    try {
+      await api.del(`/recs/${data?.list_id}`)
+      toast(`${p?.title ?? target.title} taken off your ${meta.planned.toLowerCase()} list`)
+      void refresh()
+      if (onRemoved) onRemoved()
+      else onClose()
+    } catch (err) { toast((err as Error).message, 'error') }
+    finally { setBusy(false) }
+  }
 
   async function add(mode: 'done' | 'planned') {
     setBusy(true)
@@ -129,7 +153,9 @@ export function Preview({ target, onClose, onLogged }: {
               ? (p.release_date || `${p.year}-01-01`)
               : undefined),
           status: 'completed',
-          format: target.type === 'book' ? 'book' : null,
+          // Same rule as the log dialog: the shelf an audiobook lands on is
+          // decided by this field and nothing else.
+          format: target.type === 'audiobook' ? 'audiobook' : (target.type === 'book' ? 'book' : null),
         })
         if (onLogged) {
           onLogged({
@@ -193,14 +219,20 @@ export function Preview({ target, onClose, onLogged }: {
         ) : (
           <>
             <button className="btn btn--ghost" onClick={onClose}>Close</button>
-            <button
-              className="btn"
-              disabled={busy || loading || Boolean(data?.on_list)}
-              onClick={() => add('planned')}
-              title={data?.on_list ? `Already on your ${meta.planned.toLowerCase()} list` : undefined}
-            >
-              {data?.on_list ? `On your ${meta.planned.toLowerCase()} list` : meta.planned}
-            </button>
+            {data?.on_list ? (
+              <button
+                className="btn"
+                disabled={busy || loading}
+                onClick={removeFromList}
+                title={`Take it off your ${meta.planned.toLowerCase()} list`}
+              >
+                <Icon name="x" size={14} /> Take off the list
+              </button>
+            ) : (
+              <button className="btn" disabled={busy || loading} onClick={() => add('planned')}>
+                {meta.planned}
+              </button>
+            )}
             <button className="btn btn--primary" disabled={busy || loading} onClick={() => add('done')}>
               <Icon name="check" size={14} /> {meta.verb}
               {target.consumedOn ? ` · ${fmtDate(target.consumedOn)}` : ''}

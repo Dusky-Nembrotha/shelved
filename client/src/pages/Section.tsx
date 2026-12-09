@@ -10,6 +10,7 @@ import { Suggestions } from '../components/Suggestions'
 import { Hot } from '../components/Hot'
 import { Gigs } from '../components/Gigs'
 import { ArtistShelf } from '../components/ArtistShelf'
+import { ArtworkPicker } from '../components/ArtworkPicker'
 import { useApp, useFetch } from '../lib/store'
 import { qs } from '../lib/api'
 import { SECTION_META, creatorLine, fmtDate, fmtRuntime, relDate } from '../lib/format'
@@ -614,6 +615,9 @@ function PlannedList({ type }: { type: MediaType }) {
   // title was before ticking it off was to go and search for it.
   const [preview, setPreview] = useState<PreviewTarget | null>(null)
 
+  /* Which card's cover is being chosen, if any. */
+  const [art, setArt] = useState<Rec | null>(null)
+
   async function act(rec: Rec, what: 'log' | 'dismiss' | 'priority') {
     try {
       if (what === 'log') {
@@ -658,6 +662,21 @@ function PlannedList({ type }: { type: MediaType }) {
           target={preview}
           onClose={() => setPreview(null)}
           onLogged={() => { setPreview(null); reload(); void refresh() }}
+          onRemoved={() => { setPreview(null); reload(); void refresh() }}
+        />
+      )}
+      {art && (
+        <ArtworkPicker
+          unsaved={{ type: art.type || type, title: art.title, creator: art.creators?.[0]?.name ?? null }}
+          onClose={() => setArt(null)}
+          onChosen={async (poster) => {
+            try {
+              await api.patch(`/recs/${art.id}`, { poster_url: poster })
+              toast(`New picture for ${art.title}`)
+              setArt(null)
+              reload()
+            } catch (err) { toast((err as Error).message, 'error') }
+          }}
         />
       )}
       <div className="u-spread" style={{ marginBottom: 14 }}>
@@ -695,7 +714,27 @@ function PlannedList({ type }: { type: MediaType }) {
                 <button className={`btn btn--sm${rec.priority === 2 ? ' btn--primary' : ''}`} onClick={() => act(rec, 'priority')} title="Priority">
                   <Icon name="star" size={13} />
                 </button>
-                <button className="btn btn--sm btn--ghost" onClick={() => act(rec, 'dismiss')} title="Not for me">
+                {/*
+                  * A board game on the to-play list arrives with no cover at
+                  * all — BoardGameGeek will not talk to us without a key —
+                  * and there was no way to give it one short of logging the
+                  * game first. The picker works from a title and a name, so
+                  * it works here too.
+                  */}
+                <button
+                  className="btn btn--sm btn--ghost"
+                  onClick={() => setArt(rec)}
+                  title="Choose a different picture"
+                  aria-label={`Choose a picture for ${rec.title}`}
+                >
+                  <Icon name="pencil" size={13} />
+                </button>
+                <button
+                  className="btn btn--sm btn--ghost"
+                  onClick={() => act(rec, 'dismiss')}
+                  title={`Take ${rec.title} off the list`}
+                  aria-label={`Take ${rec.title} off the list`}
+                >
                   <Icon name="x" size={13} />
                 </button>
               </div>

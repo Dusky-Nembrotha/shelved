@@ -60,6 +60,7 @@ export function LogDialog() {
   const [liked, setLiked] = useState(false)
   const [progress, setProgress] = useState('')
   // Read it, listened to it, or some of each. Only books are asked.
+  /* Set from whatever is being logged the moment that is known: see below. */
   const [format, setFormat] = useState<BookFormat>('book')
 
   // watchlist fields
@@ -185,6 +186,15 @@ export function LogDialog() {
 
   const effectiveType: MediaType = target?.type ?? manualType
   const meta = SECTION_META[effectiveType]
+
+  /*
+   * Opened on an audiobook, the format starts as audiobook — it can still be
+   * changed to "both" for something read and listened to, but the common case
+   * should not need a second click to be right.
+   */
+  useEffect(() => {
+    setFormat(effectiveType === 'audiobook' ? 'audiobook' : 'book')
+  }, [effectiveType])
   const canSubmit = Boolean(target)
 
   function workPayload() {
@@ -232,7 +242,13 @@ export function LogDialog() {
         liked,
         status,
         progress: progress.trim() || null,
-        format: effectiveType === 'book' ? format : null,
+        /*
+         * An audiobook is a book you listened to, and that "listened to" is
+         * the format on the entry — it is the only thing that puts it on the
+         * audiobook shelf. Sending null, as this did, logged The Colour of
+         * Magic as a book he had read.
+         */
+        format: effectiveType === 'book' || effectiveType === 'audiobook' ? format : null,
       }
       if (existingWork) payload.work_id = existingWork.id
       else if (chosen?.inLibrary && chosen.id) payload.work_id = chosen.id
@@ -484,7 +500,7 @@ export function LogDialog() {
               >
                 <Icon name="check" size={13} /> Today
               </button>
-              {effectiveType === 'book' && (
+              {(effectiveType === 'book' || effectiveType === 'audiobook') && (
                 <span className="formatpick">
                   <FormatPick value={format} onChange={setFormat} />
                 </span>
