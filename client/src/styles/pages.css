@@ -1535,3 +1535,37 @@ a.pubrating:hover { border-color: var(--accent-line); background: rgba(10, 9, 12
   padding: 0;
   cursor: pointer;
 }
+
+/*
+ * Gigs by venue, on a screen with room for it.
+ *
+ * A single date-ordered list is right on a phone — the next thing you might
+ * miss is at the top — and on a desktop it is a narrow ribbon down the left
+ * of a very wide screen. Venue columns use the width and answer a question
+ * the flat list cannot: what is coming up at the Beacon?
+ *
+ * Columns rather than a grid, so a venue with eight gigs and one with a
+ * single gig do not leave a hole the height of the taller.
+ */
+.gigcols {
+  columns: 2;
+  column-gap: 16px;
+}
+
+@media (min-width: 1500px) { .gigcols { columns: 3; } }
+@media (min-width: 2000px) { .gigcols { columns: 4; } }
+
+.gigcol {
+  break-inside: avoid;
+  display: inline-block;
+  width: 100%;
+  margin-bottom: 18px;
+}
+
+.gigcol__head {
+  margin: 0 0 8px;
+  font-size: 13px;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+  color: var(--ink-2);
+}

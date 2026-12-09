@@ -1,8 +1,22 @@
+import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Icon } from './Icon'
 import { Empty } from './Modal'
 import { useFetch } from '../lib/store'
 import { fmtDate } from '../lib/format'
+
+/** Is the window at least this wide, now and whenever it changes? */
+function useWide(px: number) {
+  const [wide, setWide] = useState(() => typeof window !== 'undefined'
+    && window.matchMedia(`(min-width: ${px}px)`).matches)
+  useEffect(() => {
+    const mq = window.matchMedia(`(min-width: ${px}px)`)
+    const onChange = () => setWide(mq.matches)
+    mq.addEventListener('change', onChange)
+    return () => mq.removeEventListener('change', onChange)
+  }, [px])
+  return wide
+}
 
 interface Why { artist: string | null; tracks: number; reason: string }
 
@@ -49,7 +63,55 @@ function money(price: Gig['price']) {
   } catch { return null }
 }
 
-function GigRow({ gig }: { gig: Gig }) {
+/**
+ * The same gigs, gathered by where they are on.
+ *
+ * On a phone a single list in date order is exactly right: the next thing
+ * you might miss is at the top. On a desktop that list is a narrow ribbon
+ * down the left of a very wide screen, so the venues become columns — which
+ * also answers a question the flat list cannot: what is coming up at the
+ * Beacon?
+ *
+ * Venues keep the order their earliest gig had, so the soonest is first
+ * wherever you look.
+ */
+function byVenue(gigs: Gig[]) {
+  const groups = new Map<string, Gig[]>()
+  for (const g of gigs) {
+    const key = g.venue || 'Venue to be confirmed'
+    const list = groups.get(key)
+    if (list) list.push(g)
+    else groups.set(key, [g])
+  }
+  return [...groups.entries()]
+}
+
+function GigList({ gigs, columns }: { gigs: Gig[]; columns: boolean }) {
+  if (!columns) {
+    return (
+      <div className="u-col" style={{ gap: 8 }}>
+        {gigs.map((g) => <GigRow key={g.id} gig={g} />)}
+      </div>
+    )
+  }
+  return (
+    <div className="gigcols">
+      {byVenue(gigs).map(([venue, list]) => (
+        <section key={venue} className="gigcol">
+          <h3 className="gigcol__head">
+            {venue}
+            <span className="u-xs u-mut"> · {list.length}</span>
+          </h3>
+          <div className="u-col" style={{ gap: 8 }}>
+            {list.map((g) => <GigRow key={g.id} gig={g} inColumn />)}
+          </div>
+        </section>
+      ))}
+    </div>
+  )
+}
+
+function GigRow({ gig, inColumn }: { gig: Gig; inColumn?: boolean }) {
   const when = gig.date ? fmtDate(gig.date) : 'Date to be confirmed'
   const title = gig.artists.length ? gig.artists.slice(0, 2).join(' + ') : gig.name
   return (
@@ -62,8 +124,10 @@ function GigRow({ gig }: { gig: Gig }) {
       <span className="gig__body">
         <span className="gig__title u-trunc">{title}</span>
         <span className="gig__where u-trunc u-sm u-dim">
-          {[gig.venue, gig.city].filter(Boolean).join(' · ') || 'Venue to be confirmed'}
-          {gig.soldOut ? <span className="u-mut"> · sold out</span> : null}
+          {inColumn
+            ? (gig.soldOut ? 'Sold out' : (gig.genres?.slice(0, 2).join(' · ') || gig.city || ''))
+            : ([gig.venue, gig.city].filter(Boolean).join(' · ') || 'Venue to be confirmed')}
+          {!inColumn && gig.soldOut ? <span className="u-mut"> · sold out</span> : null}
         </span>
         <span className="chiprow">
           {gig.why.slice(0, 2).map((w, i) => (
@@ -97,6 +161,9 @@ export function Gigs() {
    * which is the one message that would send you looking in the wrong place.
    */
   const { data, loading, error } = useFetch<GigsResponse>('/gigs', [])
+  /* Wide enough for columns. Watched rather than measured once, so turning a
+     tablet sideways rearranges the page rather than leaving it wrong. */
+  const wide = useWide(900)
 
   if (loading) {
     return (
@@ -160,9 +227,7 @@ export function Gigs() {
       {yours.length > 0 && (
         <div className="u-col" style={{ gap: 8 }}>
           <span className="u-caps">Artists you listen to</span>
-          <div className="u-col" style={{ gap: 8 }}>
-            {yours.map((g) => <GigRow key={g.id} gig={g} />)}
-          </div>
+          <GigList gigs={yours} columns={wide} />
         </div>
       )}
 
@@ -172,9 +237,7 @@ export function Gigs() {
           <span className="u-xs u-mut" style={{ marginTop: -4 }}>
             Matched on genre rather than on anything you have listened to — a guess, not a fact.
           </span>
-          <div className="u-col" style={{ gap: 8 }}>
-            {similar.map((g) => <GigRow key={g.id} gig={g} />)}
-          </div>
+          <GigList gigs={similar} columns={wide} />
         </div>
       )}
 
