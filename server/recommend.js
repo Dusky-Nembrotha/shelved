@@ -1,5 +1,5 @@
 import { all, get, run, json } from './lib/db.js'
-import { normaliseTitle, decade, uniqueBy, clamp } from './lib/util.js'
+import { normaliseTitle, decade, uniqueBy, clamp, TYPES } from './lib/util.js'
 import { systemUserId } from './lib/user.js'
 import { tmdb, itunes, ol, mb, tvmaze, wiki, gbooks, steam, boardgame, bookNoise } from './providers/index.js'
 import { coverUrl } from './providers/openlibrary.js'
@@ -1482,6 +1482,69 @@ async function hydrateArtwork(picks) {
 /* ------------------------------------------------------------------- public */
 
 const CACHE_TTL_MS = 12 * 60 * 60 * 1000
+/*
+ * How old a list may be and still be worth showing while a new one is made.
+ * A week-old suggestion is still a suggestion; a month-old one has had a
+ * month of your library it knows nothing about.
+ */
+const STALE_LIMIT_MS = 7 * 24 * 60 * 60 * 1000
+
+/*
+ * One computation per type at a time.
+ *
+ * A background refresh and somebody opening the tab must not both start the
+ * same eighty-second job; whoever asks second waits on the first.
+ */
+const inFlight = new Map()
+
+function computeOnce(type, opts) {
+  const key = type
+  const running = inFlight.get(key)
+  if (running) return running
+  // force: true is the path that skips the cache and does the work.
+  const started = recommend(type, { ...opts, force: true }).finally(() => inFlight.delete(key))
+  inFlight.set(key, started)
+  return started
+}
+
+/**
+ * Work out every type's suggestions before anyone asks for them.
+ *
+ * Called on a timer and at boot. Only types with something in them are
+ * computed, and only when what is cached no longer matches the library —
+ * which is the common case, because the fingerprint covers every entry, so
+ * logging one film invalidates the lot.
+ */
+export async function warmRecommendations({ limit = 90, types = TYPES } = {}) {
+  const fingerprint = profileFingerprint()
+  const done = []
+  for (const type of types) {
+    const cached = get('SELECT * FROM rec_cache WHERE type = ? ORDER BY id DESC LIMIT 1', type)
+    const payload = cached ? json(cached.payload, null) : null
+    const age = cached ? Date.now() - new Date(cached.computed_at + 'Z').getTime() : Infinity
+    const fresh = payload
+      && payload.fingerprint === fingerprint
+      && age < CACHE_TTL_MS
+      && (payload.picks?.length ?? 0) >= limit
+    if (fresh) continue
+
+    // Nothing of this kind logged means nothing to suggest from.
+    const has = get(
+      `SELECT count(*) c FROM entries e JOIN works w ON w.id = e.work_id WHERE w.type = ?`,
+      type === 'audiobook' ? 'book' : type,
+    ).c
+    if (!has) continue
+
+    try {
+      const t = Date.now()
+      const res = await computeOnce(type, { limit, breadth: 2.5 })
+      done.push(`${type} ${res.picks?.length ?? 0} in ${Math.round((Date.now() - t) / 1000)}s`)
+    } catch (err) {
+      done.push(`${type} failed: ${err.message}`)
+    }
+  }
+  return done
+}
 
 export async function recommend(type, { limit = 12, force = false, breadth = 1 } = {}) {
   const fingerprint = profileFingerprint()
@@ -1498,6 +1561,20 @@ export async function recommend(type, { limit = 12, force = false, breadth = 1 }
     const longEnough = (payload?.picks?.length ?? 0) >= limit
     if (payload && payload.fingerprint === fingerprint && age < CACHE_TTL_MS && longEnough) {
       return { ...payload, picks: payload.picks.slice(0, limit), cached: true }
+    }
+
+    /*
+     * Out of date, but not out of use.
+     *
+     * The fingerprint covers every entry in the library, so logging a single
+     * film invalidates the suggestions for everything — and the next tab you
+     * opened sat there for a minute and a half recomputing from nothing.
+     * Yesterday's list is a far better answer than a spinner: it is handed
+     * straight back, and a fresh one is worked out behind it for next time.
+     */
+    if (payload?.picks?.length && longEnough && age < STALE_LIMIT_MS) {
+      void computeOnce(type, { limit: Math.max(limit, 90), breadth: 2.5 }).catch(() => {})
+      return { ...payload, picks: payload.picks.slice(0, limit), cached: true, stale: true }
     }
   }
 

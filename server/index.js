@@ -12,6 +12,7 @@ import { router as misc } from './routes/misc.js'
 import { router as connections } from './routes/connections.js'
 import { router as gigs } from './routes/gigs.js'
 import { startGigWarmer } from './gigwarm.js'
+import { startRecWarmer } from './recwarm.js'
 import { router as auth } from './routes/auth.js'
 import { requireAuth, applyEnvPassword } from './lib/auth.js'
 import { queueAll, queueAllRecArtwork } from './enrich.js'
@@ -129,4 +130,5 @@ app.listen(PORT, '0.0.0.0', () => {
    * Gigs tab is a database read rather than two dozen fetches. See gigwarm.js.
    */
   startGigWarmer()
+  startRecWarmer()
 })
