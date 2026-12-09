@@ -5,6 +5,7 @@ import { normaliseTitle } from '../lib/util.js'
 import * as ticketmaster from '../providers/ticketmaster.js'
 import * as headfirst from '../providers/headfirst.js'
 import * as venuesites from '../providers/venuesites.js'
+import * as skiddle from '../providers/skiddle.js'
 import * as mb from '../providers/musicbrainz.js'
 import { actKey, actsIn, isProbablyAGig } from '../lib/gigs.js'
 
@@ -236,6 +237,19 @@ router.get('/gigs', async (req, res) => {
     } catch (err) {
       warnings.push(`Could not read the venues' own sites: ${String(err.message).slice(0, 120)}`)
     }
+
+    /* And Skiddle, where a key has been given, for the promoters the city's
+       own guide does not carry. */
+    if (skiddle.hasKey()) {
+      try {
+        const sk = await skiddle.gigs({ city, radiusKm, days })
+        if (sk.events.length) sources.push({ id: 'skiddle', label: 'Skiddle', events: sk.events.length })
+        warnings.push(...sk.warnings)
+        local = { events: [...local.events, ...sk.events], warnings: local.warnings }
+      } catch (err) {
+        warnings.push(`Skiddle did not answer: ${String(err.message).slice(0, 120)}`)
+      }
+    }
     // Anything the scraper noticed about itself — a page that answered but
     // could not be read, a venue that has vanished — is said out loud rather
     // than left to look like a quiet month.
@@ -361,7 +375,8 @@ router.get('/gigs', async (req, res) => {
       genres: [],
       price: null,
       soldOut: ev.soldOut,
-      source: 'headfirst',
+      /* Which of the three listings it came from, rather than the first one. */
+      source: ev.source || 'headfirst',
     }
 
     if (hits.length) {

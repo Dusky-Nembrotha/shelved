@@ -166,6 +166,19 @@ export const METADATA = [
     ],
     settingKey: 'ticketmaster_api_key',
   },
+  {
+    id: 'skiddle', brand: '#ff0084', label: 'Skiddle', mediaTypes: ['album', 'track'], kind: 'metadata-key',
+    website: 'https://www.skiddle.com/api/',
+    blurb: 'A third source for the Gigs tab: Skiddle ticket the promoters that Headfirst and the '
+      + 'venues\' own sites between them miss. Free, and issued while you wait, which is more than '
+      + 'can be said for Ticketmaster. It does not carry the O2 Academy\'s big tours — those sell '
+      + 'through Ticketmaster alone.',
+    instructions: [
+      'Sign up at skiddle.com/api/ and ask for a key; it arrives by email.',
+      'Paste it here. The Gigs tab picks it up on the next refresh.',
+    ],
+    settingKey: 'skiddle_api_key',
+  },
   { id: 'openlibrary', brand: '#b7410e', label: 'Open Library', mediaTypes: ['book'], kind: 'metadata-free', website: 'https://openlibrary.org', blurb: 'Covers, authors, subjects and ratings for books. No key needed; already in use.' },
   { id: 'itunes', brand: '#fa243c', label: 'Apple', mediaTypes: ['album', 'audiobook', 'podcast'], kind: 'metadata-free', website: 'https://music.apple.com', blurb: 'Artwork and metadata for music, audiobooks and podcasts. No key needed; already in use.' },
   { id: 'musicbrainz', brand: '#ba478f', label: 'MusicBrainz', mediaTypes: ['album'], kind: 'metadata-free', website: 'https://musicbrainz.org', blurb: 'Release data and genre tags, with cover art from the Cover Art Archive. No key needed.' },

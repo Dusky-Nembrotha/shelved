@@ -18,6 +18,8 @@ const DEFAULTS = {
   /* Live music. The key is free from developer.ticketmaster.com; without one
      the Gigs tab says so rather than sitting empty. */
   ticketmaster_api_key: '',
+  /* Skiddle's listings, which carry promoters the city's own guide does not. */
+  skiddle_api_key: '',
   /* Where "near me" is, for gigs. A town, and how far you will travel to it. */
   gigs_city: 'Bristol',
   gigs_radius_km: '40',
@@ -67,6 +69,8 @@ export function publicSettings() {
     anthropic_api_key: s.anthropic_api_key ? '••••••••' + s.anthropic_api_key.slice(-4) : '',
     ticketmaster_api_key: s.ticketmaster_api_key ? '••••••••' + s.ticketmaster_api_key.slice(-4) : '',
     has_ticketmaster: Boolean(s.ticketmaster_api_key),
+    skiddle_api_key: s.skiddle_api_key ? '••••••••' + s.skiddle_api_key.slice(-4) : '',
+    has_skiddle: Boolean(s.skiddle_api_key),
     has_tmdb: Boolean(s.tmdb_api_key),
     has_omdb: Boolean(s.omdb_api_key),
     has_google_books: Boolean(s.google_books_api_key),
