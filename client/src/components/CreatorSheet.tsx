@@ -26,7 +26,7 @@ interface Profile {
   bio: string | null
   image: string | null
   url: string | null
-  counts: { total: number; yours: number }
+  counts: { total: number; yours: number; tracks?: number; albums?: number }
   series: { name: string; items: CreatorWork[] }[]
   standalone: CreatorWork[]
 }
@@ -122,7 +122,19 @@ export function CreatorSheet({ name, type, onClose }: {
               )}
               <div className="u-col u-grow" style={{ gap: 6, minWidth: 0 }}>
                 <span className="u-xs u-mut">
-                  {data.counts.total} {meta.label.toLowerCase()} · {data.counts.yours} already yours
+                  {/*
+                    * For a band, what you have of theirs is songs, and
+                    * counting albums said "0 already yours" next to a library
+                    * holding sixty-three of their tracks.
+                    */}
+                  {data.counts.total} {meta.label.toLowerCase()}
+                  {' · '}
+                  {(data.counts.tracks || data.counts.albums)
+                    ? [
+                      data.counts.tracks ? `${data.counts.tracks} track${data.counts.tracks === 1 ? '' : 's'}` : null,
+                      data.counts.albums ? `${data.counts.albums} album${data.counts.albums === 1 ? '' : 's'}` : null,
+                    ].filter(Boolean).join(' and ') + ' of theirs yours'
+                    : `${data.counts.yours} already yours`}
                 </span>
                 {data.bio && (
                   <>

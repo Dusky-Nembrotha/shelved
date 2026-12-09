@@ -1412,20 +1412,34 @@ router.get('/creator/profile', async (req, res) => {
     ? await tmdb.person(name).catch(() => null)
     : await wiki.person(name, { hint: 'author' }).catch(() => null)
 
-  // What they made.
+  const musical = type === 'album' || type === 'track'
+
+  /*
+   * What they made — asked of a catalogue that knows about them.
+   *
+   * Opening Red Hot Chili Peppers used to ask GOOGLE BOOKS what the band had
+   * written, which answered with eight guitar songbooks and a fan history
+   * and labelled them albums. Bands have discographies, and MusicBrainz and
+   * Apple both keep one.
+   */
   let works = []
   if (screen) {
     works = await tmdb.personWorks(name, type, { limit: 60 }).catch(() => [])
+  } else if (musical) {
+    works = await musicDiscography(name, type)
   } else if (gbooks.hasKey()) {
     works = await gbooks.byAuthor(name, { limit: 40, type }).catch(() => [])
   }
-  if (!works.length && !screen) {
+  if (!works.length && !screen && !musical) {
     works = await ol.search('', { author: name, limit: 40, type }).catch(() => [])
   }
 
   // Where each one sits in a series, if anywhere.
   const order = new Map()
-  if (!screen) {
+  if (musical) {
+    /* Albums do not come in numbered series, and asking Wikidata for an
+       author's bibliography by a band's name returns nonsense. */
+  } else if (!screen) {
     const entity = await wikidata.findEntity(name, 'book').catch(() => null)
     const listed = entity ? await wikidata.seriesByAuthor(entity.qid).catch(() => []) : []
     for (const w of listed) {
@@ -1443,6 +1457,21 @@ router.get('/creator/profile', async (req, res) => {
     all("SELECT ifnull(type,'') type, title FROM recs WHERE status = 'open'")
       .map((r) => `${r.type}|${normaliseTitle(r.title)}`),
   )
+
+  /*
+   * How much of theirs you have, counted the way a music library actually
+   * holds it. "0 already yours" was true of their albums and absurd next to
+   * sixty-three of their tracks.
+   */
+  const mine = musical
+    ? all(`SELECT w.type, w.title FROM works w
+            WHERE w.type IN ('album', 'track')
+              AND lower(w.creators) LIKE ?
+              AND EXISTS (SELECT 1 FROM entries e WHERE e.work_id = w.id)`,
+    `%${name.toLowerCase()}%`)
+    : []
+  const yoursTracks = mine.filter((w) => w.type === 'track').length
+  const yoursAlbums = mine.filter((w) => w.type === 'album').length
 
   const seen = new Set()
   const clean = []
@@ -1495,11 +1524,60 @@ router.get('/creator/profile', async (req, res) => {
     bio: profile?.bio || null,
     image: profile?.image || null,
     url: profile?.url || null,
-    counts: { total: clean.length, yours: clean.filter((w) => w.inLibrary).length },
+    counts: {
+      total: clean.length,
+      yours: clean.filter((w) => w.inLibrary).length,
+      /* For a band, what you have of theirs is mostly songs. */
+      tracks: yoursTracks,
+      albums: yoursAlbums,
+    },
     series,
     standalone,
   })
 })
+
+/**
+ * A band's records, from a catalogue that keeps records.
+ *
+ * MusicBrainz first: its release groups are the discography proper, one
+ * entry per album rather than one per reissue, and the Cover Art Archive
+ * usually has the sleeve. Apple fills in where MusicBrainz has nothing,
+ * which is mostly for very new or very small acts.
+ */
+async function musicDiscography(name, type) {
+  const tagged = await mb.artistTags(name).catch(() => null)
+  if (tagged?.mbid) {
+    const releases = await mb.byArtistMbid(tagged.mbid, 100).catch(() => [])
+    /*
+     * The records they made, not everything with their name on it.
+     * MusicBrainz lists every live recording and bootleg as a release group
+     * of its own, so a band's page opened on "2019-02-28 - Rod Laver Arena,
+     * Melbourne" before it got anywhere near Californication.
+     */
+    const proper = releases.filter((r) => {
+      const second = r.metadata?.secondary_types || []
+      if (second.some((t) => [
+        'live', 'bootleg', 'demo', 'interview', 'mixtape/street',
+        'compilation', 'remix', 'video', 'dj-mix', 'audio drama',
+      ].includes(t))) return false
+      // A date for a title is a bootleg by another name.
+      return !/^\d{4}-\d{2}-\d{2}\b/.test(r.title)
+    })
+    if (proper.length) return proper
+    if (releases.length) return releases
+  }
+
+  const appleId = await itunes.artistId(name).catch(() => null)
+  if (appleId) {
+    const got = await itunes.byArtist(type === 'track' ? 'album' : type, appleId, 60).catch(() => [])
+    if (got.length) return got
+  }
+
+  // Last resort: a plain search, filtered to things credited to them.
+  const hits = await mb.searchAlbums(name, 30).catch(() => [])
+  const want = normaliseTitle(name)
+  return hits.filter((h) => (h.creators || []).some((c) => normaliseTitle(c.name) === want))
+}
 
 /**
  * Which seasons of a show you have watched.

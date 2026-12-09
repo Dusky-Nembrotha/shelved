@@ -11,6 +11,8 @@ export function coverUrl(mbid, size = 500) {
 
 function normalise(rg) {
   if (!rg || !rg.title) return null
+  /* Kept so a discography can leave out the live albums and the bootlegs. */
+  const secondary = (rg['secondary-types'] || []).map((t) => String(t).toLowerCase())
   const artists = (rg['artist-credit'] || []).map((a) => a.name || a.artist?.name).filter(Boolean)
   return {
     provider: 'musicbrainz',
@@ -26,6 +28,7 @@ function normalise(rg) {
     popularity: rg.score || null,
     metadata: {
       primary_type: rg['primary-type'],
+      secondary_types: secondary,
       artist_ids: (rg['artist-credit'] || []).map((a) => a.artist?.id).filter(Boolean),
     },
   }
