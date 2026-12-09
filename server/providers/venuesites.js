@@ -30,9 +30,22 @@ export const VENUES = [
   {
     id: 'electric-bristol',
     name: 'Electric Bristol',
+    kind: 'wordpress',
     site: 'https://electricbristol.com',
     /* WordPress exposes the events post type; titles and links come free. */
     list: 'https://electricbristol.com/wp-json/wp/v2/events?per_page=100&_fields=slug,title,link',
+  },
+  {
+    /*
+     * The Beacon puts its whole season on one page, server-rendered, with
+     * the date in the card — so it is one request for ninety gigs, and no
+     * key for the biggest room in the city that Headfirst barely lists.
+     */
+    id: 'bristol-beacon',
+    name: 'Bristol Beacon',
+    kind: 'cards',
+    site: 'https://bristolbeacon.org',
+    list: 'https://bristolbeacon.org/whats-on/',
   },
 ]
 
@@ -86,6 +99,54 @@ async function page(url, { cacheOnly = false, space = false } = {}) {
 }
 
 /**
+ * A page of event cards, as the Beacon writes them.
+ *
+ * One card per gig: the act in a visually-hidden span (it is there for
+ * screen readers, which makes it the cleanest name on the page), the date in
+ * plain words, and a link to the event.
+ */
+function cardsOn(html, venue, { from, until }) {
+  const out = []
+  const seen = new Set()
+  for (const card of String(html).split(/c-event-card(?![_-])/).slice(1)) {
+    const link = (card.match(/href="(https?:\/\/[^"]*\/whats-on\/[a-z0-9-]+\/)"/) || [])[1]
+    const name = strip((card.match(/u-hidden-visually">\s*([^<]{2,100}?)\s*</) || [])[1] || '')
+    if (!link || !name || seen.has(link)) continue
+
+    const text = strip(card)
+    const date = dateInText(text) || dateInWords(text)
+    if (!date || date < from || date > until) continue
+    seen.add(link)
+
+    out.push({
+      id: `vs-${venue.id}-${link.replace(/\/$/, '').split('/').pop()}`,
+      name,
+      venue: venue.name,
+      venueSlug: venue.id,
+      date,
+      url: link,
+      image: (card.match(/src="(https?:[^"]+\.(?:jpg|jpeg|png|webp)[^"]*)"/) || [])[1] || null,
+      soldOut: /sold\s*out/i.test(text),
+      cancelled: /cancelled/i.test(text),
+      source: venue.id,
+    })
+  }
+  return out
+}
+
+/** "Sun 20 Dec 2026" — the way a listing writes a date to be read. */
+export function dateInWords(text) {
+  const m = String(text || '').match(
+    /(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*\s+(\d{1,2})\s+([a-z]{3,9})\s+(\d{4})/i,
+  )
+  if (!m) return null
+  const month = MONTHS.findIndex((x) => x.startsWith(m[2].toLowerCase().slice(0, 3)))
+  if (month < 0) return null
+  const pad = (n) => String(n).padStart(2, '0')
+  return `${m[3]}-${pad(month + 1)}-${pad(Number(m[1]))}`
+}
+
+/**
  * Everything these venues have announced.
  *
  * `cacheOnly` is what the gigs page uses: event pages are read from the
@@ -100,6 +161,21 @@ export async function events({ days = 365, today = new Date(), cacheOnly = false
   const until = new Date(start.getTime() + days * 86400000).toISOString().slice(0, 10)
 
   for (const venue of VENUES) {
+    if (venue.kind === 'cards') {
+      try {
+        const html = await page(venue.list, { cacheOnly })
+        if (!html) continue
+        const found = cardsOn(html, venue, { from, until })
+        if (!found.length) {
+          warnings.push(`${venue.name}: its what's-on page has no readable events, which it never does.`)
+        }
+        out.push(...found)
+      } catch (err) {
+        warnings.push(`${venue.name}: could not read its listings (${String(err.message).slice(0, 80)}).`)
+      }
+      continue
+    }
+
     let listing
     try {
       listing = await fetchJson(venue.list, { ttlSeconds: TTL_HOURS * 3600 })
