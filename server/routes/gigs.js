@@ -1,6 +1,7 @@
 import { Router } from 'express'
-import { all, json } from '../lib/db.js'
+import { all, get, run, json } from '../lib/db.js'
 import { setting } from '../lib/settings.js'
+import { currentUserId } from '../lib/user.js'
 import { normaliseTitle } from '../lib/util.js'
 import * as ticketmaster from '../providers/ticketmaster.js'
 import * as headfirst from '../providers/headfirst.js'
@@ -161,6 +162,38 @@ function genreScore(eventGenres, mine, total) {
   return best
 }
 
+/**
+ * Gigs you added yourself.
+ *
+ * Everything Ticketmaster sells exclusively is invisible to every listings
+ * source there is — their own API is a reviewed application, Bandsintown now
+ * refuses anything but an issued app id, Songkick and See Tickets block
+ * automated readers outright, and Skiddle simply does not have those shows.
+ * So when you hear about one, it goes here, and it sits with the rest.
+ */
+router.post('/gigs/mine', (req, res) => {
+  const name = String(req.body?.name || '').trim()
+  if (!name) return res.status(400).json({ error: 'Who is playing?' })
+  const date = String(req.body?.on_date || '').trim()
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return res.status(400).json({ error: 'A date is needed, as YYYY-MM-DD' })
+
+  const stmt = run(
+    `INSERT INTO gigs (user_id, name, venue, city, on_date, url, note) VALUES (?,?,?,?,?,?,?)`,
+    currentUserId(req), name.slice(0, 200),
+    String(req.body?.venue || '').trim().slice(0, 120) || null,
+    String(req.body?.city || '').trim().slice(0, 80) || null,
+    date,
+    String(req.body?.url || '').trim().slice(0, 500) || null,
+    String(req.body?.note || '').trim().slice(0, 300) || null,
+  )
+  res.json(get('SELECT * FROM gigs WHERE id = ?', Number(stmt.lastInsertRowid)))
+})
+
+router.delete('/gigs/mine/:id', (req, res) => {
+  run('DELETE FROM gigs WHERE id = ?', Number(req.params.id))
+  res.json({ ok: true })
+})
+
 router.get('/gigs', async (req, res) => {
   const city = String(req.query.city || setting('gigs_city') || 'Bristol').slice(0, 60)
   /*
@@ -265,6 +298,35 @@ router.get('/gigs', async (req, res) => {
       city, radiusKm, days, warnings, sources: [], yours: [], similar: [], whatsOn: [], counted: 0,
     })
   }
+
+  /*
+   * Yours first, and never filtered: you put it there on purpose, so no
+   * club-night test and no genre score gets to second-guess it.
+   */
+  const today = new Date().toISOString().slice(0, 10)
+  const mine = all(
+    'SELECT * FROM gigs WHERE on_date >= ? ORDER BY on_date ASC', today,
+  ).map((g) => ({
+    id: `mine-${g.id}`,
+    gigId: g.id,
+    name: g.name,
+    artists: [],
+    date: g.on_date,
+    time: null,
+    dateTbd: false,
+    venue: g.venue,
+    city: g.city || city,
+    url: g.url,
+    image: null,
+    genres: [],
+    price: null,
+    soldOut: false,
+    source: 'mine',
+    mine: true,
+    why: [{ artist: null, tracks: 0, reason: g.note || 'You added this one' }],
+    score: 99,
+  }))
+  if (mine.length) sources.push({ id: 'mine', label: 'added by you', events: mine.length })
 
   const { artists, byAct, genres } = myArtists()
   const totalGenre = [...genres.values()].reduce((a, b) => a + b, 0)
@@ -446,6 +508,8 @@ router.get('/gigs', async (req, res) => {
   /* Yours by date: it is a diary, and you need to know what you might miss.
      Guesses by how likely they are, because nobody reads to the bottom. */
   const byDate = (a, b) => (a.date ? 0 : 1) - (b.date ? 0 : 1) || String(a.date).localeCompare(String(b.date))
+  /* Dropped in with the certain ones, because that is what they are. */
+  yours.push(...mine)
   yours.sort(byDate)
   similar.sort((a, b) => b.score - a.score || byDate(a, b))
 

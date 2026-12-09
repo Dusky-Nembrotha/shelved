@@ -189,3 +189,28 @@ CREATE TABLE IF NOT EXISTS connections (
   created_at    TEXT NOT NULL DEFAULT (datetime('now')),
   updated_at    TEXT NOT NULL DEFAULT (datetime('now'))
 );
+
+
+/*
+ * Gigs you heard about somewhere else.
+ *
+ * The listings sources between them cover the city's own venues and the
+ * promoters who sell through Skiddle, and they do not cover what Ticketmaster
+ * sells exclusively — the O2 Academy's big tours are invisible to all of
+ * them. Rather than pretend otherwise, this is somewhere to put the one you
+ * were told about, so it sits with the rest and you are not keeping it in
+ * your head.
+ */
+CREATE TABLE IF NOT EXISTS gigs (
+  id          INTEGER PRIMARY KEY,
+  user_id     INTEGER NOT NULL DEFAULT 1 REFERENCES users(id),
+  name        TEXT NOT NULL,              -- who is playing
+  venue       TEXT,
+  city        TEXT,
+  on_date     TEXT,                       -- YYYY-MM-DD
+  url         TEXT,
+  note        TEXT,
+  created_at  TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE INDEX IF NOT EXISTS gigs_date_idx ON gigs(on_date);
