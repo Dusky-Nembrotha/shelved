@@ -1,6 +1,6 @@
 import { StrictMode, useCallback, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { BrowserRouter, Routes, Route, Link, useLocation } from 'react-router-dom'
+import { BrowserRouter, Routes, Route, Link, Navigate, useLocation } from 'react-router-dom'
 import './styles/tokens.css'
 import './styles/base.css'
 import './styles/app.css'
@@ -79,6 +79,8 @@ function Root() {
             {TYPE_ORDER.map((type) => (
               <Route key={type} path={SECTION_META[type].path} element={<SectionPage type={type} />} />
             ))}
+            {/* Tracks is Music now; the old address still goes somewhere. */}
+            <Route path="/tracks" element={<Navigate to="/music" replace />} />
             <Route path="/find" element={<FindPage />} />
             {/* Audiobooks folded into books; old links and bookmarks still work. */}
             <Route path="/work/:id" element={<WorkPage />} />

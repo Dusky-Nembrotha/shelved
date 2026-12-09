@@ -102,6 +102,16 @@ function cardOf(row, shelf) {
  * you own and have not started, and it sits with the books.
  */
 const SHELF = {
+  /*
+   * One music library, not three.
+   *
+   * A track, an album and the artist who made them are the same interest
+   * looked at from different distances, and splitting them into separate
+   * shelves meant six thousand songs in one and a single album in another.
+   * Music is all of it; the kind of thing is a filter within it, not a
+   * different part of the app.
+   */
+  album: `w.type IN ('album', 'track')`,
   audiobook: `w.type = 'book' AND EXISTS (
     SELECT 1 FROM entries e2 WHERE e2.work_id = w.id AND e2.format IN ('audiobook', 'both'))`,
   book: `w.type = 'book' AND (
@@ -1874,13 +1884,16 @@ router.get('/artists', (req, res) => {
   const offset = Math.max(0, Number(req.query.offset) || 0)
   const sort = ['count', 'name', 'rating', 'recent'].includes(req.query.sort) ? req.query.sort : 'count'
 
+  /* The music shelf is albums and tracks together; see SHELF. */
+  const where = SHELF[type] || 'w.type = ?'
+  const params = SHELF[type] ? [] : [type]
   const rows = all(`
-    SELECT w.id, w.creators, w.poster_url, w.year, w.genres,
+    SELECT w.id, w.type, w.creators, w.poster_url, w.year, w.genres,
            (SELECT max(e.rating) FROM entries e WHERE e.work_id = w.id) rating,
            (SELECT max(ifnull(e.consumed_on, date(e.created_at))) FROM entries e WHERE e.work_id = w.id) last_on
       FROM works w
-     WHERE w.type = ?
-       AND EXISTS (SELECT 1 FROM entries e WHERE e.work_id = w.id)`, type)
+     WHERE ${where}
+       AND EXISTS (SELECT 1 FROM entries e WHERE e.work_id = w.id)`, ...params)
 
   const artists = new Map()
   for (const row of rows) {
@@ -1889,9 +1902,12 @@ router.get('/artists', (req, res) => {
       const key = c.name.trim().toLowerCase()
       if (!key) continue
       const slot = artists.get(key) || {
-        name: c.name.trim(), count: 0, poster_url: null, rating: null, last_on: null, genres: new Map(),
+        name: c.name.trim(), count: 0, tracks: 0, albums: 0,
+        poster_url: null, rating: null, last_on: null, genres: new Map(),
       }
       slot.count++
+      if (row.type === 'album') slot.albums++
+      else slot.tracks++
       // The first cover that exists, so a card is not blank while one of
       // their records has artwork.
       if (!slot.poster_url && row.poster_url) slot.poster_url = row.poster_url
@@ -1939,7 +1955,11 @@ router.get('/sections', (req, res) => {
    * type column — which says 'book' for all of them — and a title read and
    * also listened to is counted on both.
    */
-  for (const shelf of ['book', 'audiobook']) {
+  /*
+   * Shelves that are not simply a type: books and audiobooks are one work
+   * counted by how it was taken in, and Music is albums and tracks together.
+   */
+  for (const shelf of ['book', 'audiobook', 'album']) {
     byType[shelf] = get(`
       SELECT count(DISTINCT w.id) works,
              count(e.id) entries,
@@ -1948,12 +1968,15 @@ router.get('/sections', (req, res) => {
         FROM works w LEFT JOIN entries e ON e.work_id = w.id
        WHERE ${SHELF[shelf]}`) || { works: 0, entries: 0, live_entries: 0, avg_rating: null }
   }
-  res.json(TYPES.map((type) => ({
+  res.json(TYPES
+    /* Tracks are part of Music, not a shelf of their own. */
+    .filter((type) => type !== 'track')
+    .map((type) => ({
     type,
     ...SECTIONS[type],
     works: byType[type]?.works || 0,
     entries: byType[type]?.entries || 0,
     live_entries: byType[type]?.live_entries || 0,
     avg_rating: byType[type]?.avg_rating ?? null,
-  })))
+    })))
 })

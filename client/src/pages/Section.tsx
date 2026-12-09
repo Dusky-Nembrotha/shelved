@@ -81,6 +81,16 @@ export function SectionPage({ type }: { type: MediaType }) {
     ? params.get('tab')
     : 'done') as Tab
 
+  /*
+   * Which way round the music shelf is being read. In the address, like the
+   * tab and the genre, so the back button and a shared link both behave.
+   */
+  const musicView = (['artists', 'albums', 'tracks'].includes(params.get('view') || '')
+    ? params.get('view')
+    : 'artists') as 'artists' | 'albums' | 'tracks'
+  /* Albums and tracks are separate types in the data; Music is both. */
+  const gridType: MediaType = type === 'album' && musicView === 'tracks' ? 'track' : type
+
   const patchParams = (changes: Record<string, string | null>, replace = false) => {
     const next = new URLSearchParams(params)
     for (const [k, v] of Object.entries(changes)) {
@@ -124,7 +134,7 @@ export function SectionPage({ type }: { type: MediaType }) {
   }, [urlGenre])
 
   const query = qs({
-    type, sort, dir, limit, q: q.trim() || null,
+    type: gridType, sort, dir, limit, q: q.trim() || null,
     creator: filters.creator, genre: filters.genre, decade: filters.decade, format: filters.format,
     minRating: filters.minRating, status: filters.status,
     unrated: filters.unrated ? 1 : null,
@@ -201,15 +211,19 @@ export function SectionPage({ type }: { type: MediaType }) {
   }
 
   /*
-   * Music is listed by artist, not by track. Six thousand songs is not a
-   * shelf anybody reads; the band is what you are looking for, and their
-   * tracks are one tap further in.
+   * Music is listed by artist by default. Six thousand songs is not a shelf
+   * anybody reads; the band is what you are looking for, and the tracks and
+   * albums are a chip away — same library, three distances.
    */
-  if (type === 'track' || type === 'album') {
+  if (type === 'album' && musicView === 'artists') {
     return (
       <div className="page">
         <SectionTabs type={type} tab={tab} setTab={setTab} />
-        <ArtistShelf type={type} />
+        <ArtistShelf
+          type={type}
+          view="artists"
+          onView={(v) => patchParams({ view: v === 'artists' ? null : v })}
+        />
       </div>
     )
   }
@@ -217,6 +231,26 @@ export function SectionPage({ type }: { type: MediaType }) {
   return (
     <div className="page">
       <SectionTabs type={type} tab={tab} setTab={setTab} />
+      {type === 'album' && musicView === 'tracks' && (
+        <p className="u-xs u-mut" style={{ margin: '0 0 10px' }}>
+          Your playlist, kept as the record of what you like — it is what the
+          suggestions and the gig matching are built from, rather than a diary of
+          what you played and when.
+        </p>
+      )}
+      {type === 'album' && (
+        <div className="chiprow" style={{ marginBottom: 10 }}>
+          {([['artists', 'Artists'], ['albums', 'Albums'], ['tracks', 'Tracks']] as const).map(([v, label]) => (
+            <button
+              key={v}
+              className={`chip${musicView === v ? ' is-on' : ''}`}
+              onClick={() => patchParams({ view: v === 'artists' ? null : v })}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
       <div className="toolbar">
         <label className="toolbar__search">
           <Icon name="search" size={15} className="u-mut" />

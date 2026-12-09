@@ -19,6 +19,8 @@ export const SECTION_META: Record<MediaType, SectionInfoMeta> = {
   book: { label: 'Books', singular: 'Book', verb: 'Read', action: 'Read', done: 'Read', planned: 'To read', hue: 'var(--hue-book)', aspect: '2 / 3', icon: 'book', path: '/books' },
   audiobook: { label: 'Audiobooks', singular: 'Audiobook', verb: 'Listened to', action: 'Listen to', done: 'Heard', planned: 'To listen to', hue: 'var(--hue-audiobook)', aspect: '2 / 3', icon: 'headphones', path: '/audiobooks' },
   album: { label: 'Music', singular: 'Album', verb: 'Listened to', action: 'Listen to', done: 'Heard', planned: 'To listen to', hue: 'var(--hue-album)', aspect: '1 / 1', icon: 'disc', path: '/music' },
+  /* Not a section of its own: see TYPE_ORDER. The path still resolves, and
+     redirects to Music, so old links and bookmarks keep working. */
   track: { label: 'Tracks', singular: 'Track', verb: 'Listened to', action: 'Listen to', done: 'Heard', planned: 'To listen to', hue: 'var(--hue-track)', aspect: '1 / 1', icon: 'note', path: '/tracks' },
   podcast: { label: 'Podcasts', singular: 'Podcast', verb: 'Listened to', action: 'Listen to', done: 'Heard', planned: 'To listen to', hue: 'var(--hue-podcast)', aspect: '1 / 1', icon: 'mic', path: '/podcasts' },
   game: { label: 'Games', singular: 'Game', verb: 'Played', action: 'Play', done: 'Played', planned: 'To play', hue: 'var(--hue-game)', aspect: '2 / 3', icon: 'gamepad', path: '/games' },
@@ -36,7 +38,16 @@ export const SECTION_META: Record<MediaType, SectionInfoMeta> = {
  * work — the shelves are built from how you took it in, so a title you read
  * and also listened to appears on both.
  */
-export const TYPE_ORDER: MediaType[] = ['film', 'tv', 'book', 'audiobook', 'album', 'podcast', 'game', 'boardgame', 'track']
+/*
+ * Tracks are not a section any more.
+ *
+ * A track, an album and the artist who made them are one interest at three
+ * distances — and as separate shelves it read as six thousand songs in one
+ * and a single album in another. Music holds all of it, and which kind of
+ * thing you are looking at is a filter inside it. The type survives in the
+ * data and on a card; it is simply not a place to go any more.
+ */
+export const TYPE_ORDER: MediaType[] = ['film', 'tv', 'book', 'audiobook', 'album', 'podcast', 'game', 'boardgame']
 
 export function typeOf(path: string): MediaType | null {
   const hit = TYPE_ORDER.find((t) => SECTION_META[t].path === path)
