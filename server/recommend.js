@@ -309,34 +309,52 @@ const OTHER_MEDIA_FLOOR = 2
 
 export function evidenceFor(slot, type) {
   const own = slot.byType?.[type] || { sum: 0, weightSum: 0, n: 0 }
+  /*
+   * Close relations are not an outside opinion.
+   *
+   * A track and the album it is on are one shelf — Music — and a book and
+   * the same book read aloud are one book. Counting those as "other media"
+   * and capping them meant the music suggestions were built from the single
+   * album in the library while six thousand tracks sat next to it, ignored.
+   * So family evidence is damped but uncapped, and only genuinely different
+   * media are held to the ceiling below.
+   */
+  let fSum = 0
+  let fWs = 0
+  let fN = 0
   let oSum = 0
   let oWs = 0
   let oN = 0
   for (const [t, e] of Object.entries(slot.byType || {})) {
     if (t === type) continue
-    const f = sameFamily(t, type) ? 0.7 : 0.4
-    oSum += f * e.sum
-    oWs += f * e.weightSum
-    oN += f * e.n
+    if (sameFamily(t, type)) {
+      fSum += 0.7 * e.sum
+      fWs += 0.7 * e.weightSum
+      fN += 0.7 * e.n
+    } else {
+      oSum += 0.4 * e.sum
+      oWs += 0.4 * e.weightSum
+      oN += 0.4 * e.n
+    }
   }
   /*
-   * Half of the medium's own weight, or a few entries' worth where it has
-   * less than that — always applied. With the cap only engaged once there
-   * was own evidence, a shelf with no 1960s films was pushed towards the
-   * 1960s nearly three times harder than one with eight of them, because the
-   * eight switched the cap on and nothing had. Other media may inform an
-   * empty shelf; they may not shout at it.
+   * Half of what the shelf itself has said, or a few entries' worth where it
+   * has less than that — always applied. With the cap only engaged once
+   * there was own evidence, a shelf with no 1960s films was pushed towards
+   * the 1960s nearly three times harder than one with eight of them, because
+   * the eight switched the cap on and nothing had. Another medium may inform
+   * an empty shelf; it may not shout at it.
    */
-  const ceiling = Math.max(own.weightSum, OTHER_MEDIA_FLOOR) * 0.5
+  const ceiling = Math.max(own.weightSum + fWs, OTHER_MEDIA_FLOOR) * 0.5
   if (oWs > ceiling) {
     const scale = ceiling / oWs
     oSum *= scale
     oWs *= scale
     oN *= scale
   }
-  const sum = own.sum + oSum
-  const ws = own.weightSum + oWs
-  const n = own.n + oN
+  const sum = own.sum + fSum + oSum
+  const ws = own.weightSum + fWs + oWs
+  const n = own.n + fN + oN
   return { score: ws ? sum / (ws + SHRINK) : 0, confidence: n / (n + CONFIDENCE_K), n, own: own.n }
 }
 
@@ -351,7 +369,25 @@ function recencyWeight(dateStr) {
  * Turn the log into a taste profile: for every genre, creator, decade and
  * keyword, how far above or below your own average you rate it.
  */
+/*
+ * The last profile built, and what the library looked like when it was.
+ *
+ * Building one reads every entry and every work behind it — four hundred
+ * milliseconds here, and a warm pass asks for one per medium, so nine tenths
+ * of the work was the same profile over and over. The fingerprint already
+ * says when the library has moved; while it has not, the profile is reused.
+ */
+let profileMemo = null
+
 export function buildProfile() {
+  const fp = profileFingerprint()
+  if (profileMemo?.fingerprint === fp) return profileMemo.profile
+  const built = buildProfileUncached()
+  profileMemo = { fingerprint: fp, profile: built }
+  return built
+}
+
+function buildProfileUncached() {
   const rows = all(`
     SELECT w.id, w.type, w.title, w.year, w.genres, w.creators, w.language, w.metadata, w.tmdb_id,
            e.rating, e.liked, e.consumed_on, e.format, e.backfill, e.id AS entry_id
@@ -495,7 +531,16 @@ export function buildProfile() {
     const top = (prefix, minN, limit) => list
       .filter((a) => a.key.startsWith(prefix))
       .map((a) => ({ a, ev: evidenceFor(a, type), own: a.byType[type]?.n || 0 }))
-      .filter(({ ev, own }) => own >= Math.max(minN, MIN_SUPPORT) && ev.score > 0)
+      /*
+       * Enough evidence to drive, counted the way the scorer counts it — so
+       * the album shelf can seed from the six thousand tracks beside it. The
+       * medium must still have a foot in the attribute itself: without that,
+       * a film shelf would seed from heavy metal on the strength of a
+       * soundtrack, and family evidence is the only kind that can reach the
+       * bar on its own.
+       */
+      .filter(({ ev, own, a }) => ev.n >= Math.max(minN, MIN_SUPPORT) && ev.score > 0
+        && (own > 0 || Object.keys(a.byType || {}).some((t) => sameFamily(t, type))))
       .sort((x, y) => y.ev.score * y.ev.confidence - x.ev.score * x.ev.confidence)
       .slice(0, limit)
       .map(({ a }) => a)
@@ -689,9 +734,21 @@ function knownTmdbIds(type) {
 export async function candidatesForType(type, profile, { breadth = 1, crowd = null } = {}) {
   const out = []
   const roles = ROLE_FOR_TYPE[type] || ['Creator']
+  /*
+   * An attribute counts for a medium if it was earned there or on the shelf
+   * beside it. Music is one shelf now, and every artist in the library came
+   * in attached to a track, so an album search that insists on album-typed
+   * artists has nothing to search for. These filters only choose a name or a
+   * tag to look up, so the worst a family match can do is ask iTunes about a
+   * singles artist.
+   */
+  const forThisShelf = (a) => a.types.some((t) => t === type || sameFamily(t, type))
+  /* The example to quote back, preferring one from this shelf: a film card
+     should say which film suggested it, not which show, where it can. */
+  const supportFor = (a) => (a.support || []).find((x) => x.type === type) || (a.support || [])[0]
   const ofType = (c) => {
     const { role } = parseCreatorKey(c.key)
-    return c.types.includes(type) && roles.includes(role) && role !== 'Cast'
+    return forThisShelf(c) && roles.includes(role) && role !== 'Cast'
   }
 
   const own = profile.perType?.[type]
@@ -717,7 +774,7 @@ export async function candidatesForType(type, profile, { breadth = 1, crowd = nu
       .slice(0, Math.round(3 * breadth))
   }
   const genres = (own?.topGenres ?? profile.topGenres)
-    .filter((g) => g.types.includes(type))
+    .filter(forThisShelf)
     .filter((g) => !TOO_BROAD.test(g.display || '') && !JUVENILE.test(g.key))
     .slice(0, Math.round((type === 'book' || type === 'audiobook' ? 7 : 4) * breadth))
 
@@ -805,9 +862,16 @@ export async function candidatesForType(type, profile, { breadth = 1, crowd = nu
       push(await tmdb.similar(type, work.tmdb_id, 12), 'similar', seed)
     }
 
+    /*
+     * TMDB numbers its genres per medium — 28 is Action for a film, while a
+     * show has 10759, "Action & Adventure", and the two lists do not line up.
+     * Now that a genre may have been earned next door on the TV shelf, the
+     * id has to come from a work of this very type or not at all; the name
+     * is shelf-agnostic but the number is not.
+     */
     const genreIds = uniqueBy(
       genres.flatMap((g) => {
-        const support = g.support[0]
+        const support = (g.support || []).find((x) => x.type === type)
         const meta = support ? json(get('SELECT metadata FROM works WHERE id = ?', support.id)?.metadata, {}) : {}
         return (meta.genre_ids || []).map((id) => ({ id, attrKey: g.key }))
       }),
@@ -835,14 +899,14 @@ export async function candidatesForType(type, profile, { breadth = 1, crowd = nu
     for (const c of creators.slice(0, 6)) {
       const { name } = parseCreatorKey(c.key)
       const byPerson = await tmdb.personWorks(name, type, { limit: 14 }).catch(() => [])
-      push(byPerson, 'creator', c.support[0], c.key, name)
+      push(byPerson, 'creator', supportFor(c), c.key, name)
     }
   }
 
   if (type === 'tv' && !tmdb.hasKey()) {
     for (const g of genres.slice(0, 2)) {
       const name = g.key.replace('genre:', '')
-      push(await tvmaze.byGenre(name, { limit: 18 }), 'genre', g.support[0], g.key, g.display)
+      push(await tvmaze.byGenre(name, { limit: 18 }), 'genre', supportFor(g), g.key, g.display)
     }
   }
 
@@ -887,13 +951,13 @@ export async function candidatesForType(type, profile, { breadth = 1, crowd = nu
      * the books you simply read.
      */
     const returnedTo = [...profile.attrs.values()]
-      .filter((a) => a.key.startsWith('creator:Author|') && a.types.includes(type) && a.n >= 2 && a.score > 0)
+      .filter((a) => a.key.startsWith('creator:Author|') && forThisShelf(a) && a.n >= 2 && a.score > 0)
       .sort((a, b) => b.score * b.confidence - a.score * a.confidence)
     const seedAuthors = uniqueBy(
       [
         ...[...creators, ...returnedTo].map((c) => ({
           name: c.display || parseCreatorKey(c.key).name,
-          support: c.support[0],
+          support: supportFor(c),
           key: c.key,
         })),
         ...seeds.map((w) => {
@@ -927,17 +991,28 @@ export async function candidatesForType(type, profile, { breadth = 1, crowd = nu
     }
 
     for (const g of genres.slice(0, 7)) {
-      push(await ol.bySubject(g.display || g.key.replace('genre:', ''), { limit: 20, type }), 'genre', g.support[0], g.key, g.display)
+      push(await ol.bySubject(g.display || g.key.replace('genre:', ''), { limit: 20, type }), 'genre', supportFor(g), g.key, g.display)
     }
   }
 
   if (type === 'album' || type === 'track') {
+    const musicSeeds = uniqueBy([
+      ...seeds,
+      ...profile.favourites.filter((w) => sameFamily(w.type, type)),
+      ...(profile.mostPlayed || []).filter((w) => sameFamily(w.type, type)),
+      ...profile.logged.filter((w) => sameFamily(w.type, type)),
+    ], (w) => w.id).slice(0, Math.round(40 * breadth))
+
     // One album per artist is normal in music, so seed from the artists behind
     // your best-rated and most-played records rather than waiting for n >= 2.
     const seedArtists = uniqueBy(
       [
-        ...creators.map((c) => ({ name: c.display || parseCreatorKey(c.key).name, support: c.support[0] })),
-        ...seeds.map((w) => {
+        ...creators.map((c) => ({ name: c.display || parseCreatorKey(c.key).name, support: supportFor(c) })),
+        /*
+         * One shelf, so one pool of artists: the album list seeds from the
+         * tracks too, which is where nearly all of them live.
+         */
+        ...musicSeeds.map((w) => {
           const row = get('SELECT creators, metadata FROM works WHERE id = ?', w.id)
           const artist = json(row?.creators, []).find((c) => c.role === 'Artist')
           return artist ? { name: artist.name, support: w, metadata: json(row?.metadata, {}) } : null
@@ -955,13 +1030,13 @@ export async function candidatesForType(type, profile, { breadth = 1, crowd = nu
     }
     // MusicBrainz tags are real genre data; an iTunes text search for "Alternative" is not.
     for (const g of genres.slice(0, 3)) {
-      push(await mb.byTag(g.display || g.key.replace('genre:', ''), 16), 'genre', g.support[0], g.key, g.display)
+      push(await mb.byTag(g.display || g.key.replace('genre:', ''), 16), 'genre', supportFor(g), g.key, g.display)
     }
   }
 
   if (type === 'podcast') {
     for (const g of genres.slice(0, 3)) {
-      push(await itunes.search('podcast', g.display || g.key.replace('genre:', ''), 10), 'genre', g.support[0], g.key, g.display)
+      push(await itunes.search('podcast', g.display || g.key.replace('genre:', ''), 10), 'genre', supportFor(g), g.key, g.display)
     }
   }
 

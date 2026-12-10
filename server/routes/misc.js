@@ -146,7 +146,13 @@ router.post('/admin/reset', (req, res) => {
   if (req.body?.confirm !== 'DELETE EVERYTHING') {
     return res.status(400).json({ error: 'Send {"confirm":"DELETE EVERYTHING"} to wipe the library' })
   }
-  for (const table of ['list_items', 'lists', 'entries', 'recs', 'works', 'import_runs', 'rec_cache', 'rec_blocks']) {
+  /*
+   * Every table that holds a thing you put there. `gigs` was added in
+   * December and missed, so starting again left the gigs you had typed in
+   * sitting on a shelf that no longer existed. Settings, the provider cache
+   * and connections survive, as the page promises.
+   */
+  for (const table of ['list_items', 'lists', 'entries', 'recs', 'works', 'import_runs', 'rec_cache', 'rec_blocks', 'gigs']) {
     run(`DELETE FROM ${table}`)
   }
   res.json({ ok: true })
