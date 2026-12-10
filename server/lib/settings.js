@@ -7,7 +7,6 @@ const DEFAULTS = {
   // BoardGameGeek closed their XML API to anonymous requests; board games run
   // on Wikidata until a key is issued, then on BGG itself.
   bgg_api_key: '',
-  anthropic_api_key: '',
   theme: 'dark',
   accent: 'amber',
   rating_style: 'stars',
@@ -66,7 +65,6 @@ export function publicSettings() {
     omdb_api_key: s.omdb_api_key ? '••••••••' + s.omdb_api_key.slice(-4) : '',
     google_books_api_key: s.google_books_api_key ? '••••••••' + s.google_books_api_key.slice(-4) : '',
     bgg_api_key: s.bgg_api_key ? '••••••••' + s.bgg_api_key.slice(-4) : '',
-    anthropic_api_key: s.anthropic_api_key ? '••••••••' + s.anthropic_api_key.slice(-4) : '',
     ticketmaster_api_key: s.ticketmaster_api_key ? '••••••••' + s.ticketmaster_api_key.slice(-4) : '',
     has_ticketmaster: Boolean(s.ticketmaster_api_key),
     skiddle_api_key: s.skiddle_api_key ? '••••••••' + s.skiddle_api_key.slice(-4) : '',
@@ -75,6 +73,5 @@ export function publicSettings() {
     has_omdb: Boolean(s.omdb_api_key),
     has_google_books: Boolean(s.google_books_api_key),
     has_bgg: Boolean(s.bgg_api_key),
-    has_anthropic: Boolean(s.anthropic_api_key),
   }
 }

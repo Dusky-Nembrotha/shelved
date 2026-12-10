@@ -8,6 +8,18 @@ import { qs } from '../lib/api'
 import { SECTION_META, TYPE_ORDER, fmtMonth, fmtNumber } from '../lib/format'
 import type { MediaType } from '../lib/types'
 
+/*
+ * "83 films", not "83 titles". The taste figures are worked out per medium
+ * now — the same genre can mean one thing on your film shelf and another on
+ * your music one — so the chart says which shelf it is talking about.
+ */
+function countIn(row: { n: number; type?: MediaType }) {
+  const meta = row.type ? SECTION_META[row.type] : null
+  if (!meta) return `${row.n} titles`
+  const unit = meta.singular.toLowerCase()
+  return `${row.n} ${row.n === 1 ? unit : `${unit}s`}`
+}
+
 export function StatsPage() {
   const [type, setType] = useState<MediaType | 'all'>('all')
   const query = qs({ type: type === 'all' ? null : type })
@@ -147,7 +159,7 @@ export function StatsPage() {
               <HBarChart
                 color="var(--viz-amber)"
                 data={(profile.data.genres ?? []).slice(0, 8).map((g: any) => ({
-                  label: g.label, value: Math.round(g.score * 100) / 100, note: `${g.n} titles`,
+                  label: g.label, value: Math.round(g.score * 100) / 100, note: countIn(g),
                 }))}
               />
             </ChartFrame>
@@ -155,7 +167,7 @@ export function StatsPage() {
               <HBarChart
                 color="var(--viz-amber)"
                 data={(profile.data.creators ?? []).slice(0, 8).map((c: any) => ({
-                  label: c.label, value: Math.round(c.score * 100) / 100, note: `${c.n} titles`,
+                  label: c.label, value: Math.round(c.score * 100) / 100, note: countIn(c),
                 }))}
               />
             </ChartFrame>

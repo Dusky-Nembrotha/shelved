@@ -283,6 +283,63 @@ function attrsOf(work) {
   return out
 }
 
+/*
+ * Which media are near enough to inform each other. Film and TV; a book and
+ * the same book read aloud; a track and the album it is on.
+ */
+function sameFamily(a, b) {
+  return (a === 'film' && b === 'tv') || (a === 'tv' && b === 'film')
+    || (a === 'book' && b === 'audiobook') || (a === 'audiobook' && b === 'book')
+    || (a === 'album' && b === 'track') || (a === 'track' && b === 'album')
+}
+
+/**
+ * What one attribute says about one medium.
+ *
+ * The candidate's own medium counts in full. A near relation counts for most
+ * of that, anything else for less — and whatever the other media add can
+ * never amount to more than half of what the medium itself has said. That last rule is the one
+ * that matters: with six thousand songs in the library, "nudge, not drive"
+ * at a fixed 0.4 still let the playlist choose which decade of films you
+ * were offered. Other media can inform a medium with no evidence of its own
+ * (a shelf of two board games), and no more than that.
+ */
+/* About four unrated entries' worth of weight: enough to be informed by. */
+const OTHER_MEDIA_FLOOR = 2
+
+export function evidenceFor(slot, type) {
+  const own = slot.byType?.[type] || { sum: 0, weightSum: 0, n: 0 }
+  let oSum = 0
+  let oWs = 0
+  let oN = 0
+  for (const [t, e] of Object.entries(slot.byType || {})) {
+    if (t === type) continue
+    const f = sameFamily(t, type) ? 0.7 : 0.4
+    oSum += f * e.sum
+    oWs += f * e.weightSum
+    oN += f * e.n
+  }
+  /*
+   * Half of the medium's own weight, or a few entries' worth where it has
+   * less than that — always applied. With the cap only engaged once there
+   * was own evidence, a shelf with no 1960s films was pushed towards the
+   * 1960s nearly three times harder than one with eight of them, because the
+   * eight switched the cap on and nothing had. Other media may inform an
+   * empty shelf; they may not shout at it.
+   */
+  const ceiling = Math.max(own.weightSum, OTHER_MEDIA_FLOOR) * 0.5
+  if (oWs > ceiling) {
+    const scale = ceiling / oWs
+    oSum *= scale
+    oWs *= scale
+    oN *= scale
+  }
+  const sum = own.sum + oSum
+  const ws = own.weightSum + oWs
+  const n = own.n + oN
+  return { score: ws ? sum / (ws + SHRINK) : 0, confidence: n / (n + CONFIDENCE_K), n, own: own.n }
+}
+
 function recencyWeight(dateStr) {
   if (!dateStr) return 0.7
   const years = (Date.now() - new Date(dateStr).getTime()) / (365.25 * 24 * 3600 * 1000)
@@ -297,7 +354,7 @@ function recencyWeight(dateStr) {
 export function buildProfile() {
   const rows = all(`
     SELECT w.id, w.type, w.title, w.year, w.genres, w.creators, w.language, w.metadata, w.tmdb_id,
-           e.rating, e.liked, e.consumed_on, e.format, e.id AS entry_id
+           e.rating, e.liked, e.consumed_on, e.format, e.backfill, e.id AS entry_id
     FROM entries e JOIN works w ON w.id = e.work_id
     ORDER BY ifnull(e.consumed_on, e.created_at) DESC`)
 
@@ -357,7 +414,14 @@ export function buildProfile() {
   for (const w of works) {
     const mean = meanByType[w.type] ?? globalMean
     let dev
-    let weight = recencyWeight(w.consumed_on)
+    /*
+     * A backfilled entry carries the record's date, not a day you listened,
+     * so recency means nothing for it — and read as a listening date it
+     * meant a great deal: a 1996 floor put fifteen hundred tracks at the
+     * bottom of the recency curve and had the profile believe your taste in
+     * music was whatever happened to be released last year.
+     */
+    let weight = w.backfill ? recencyWeight(null) : recencyWeight(w.consumed_on)
 
     if (w.rating != null) {
       dev = w.rating - mean
@@ -375,9 +439,23 @@ export function buildProfile() {
     }
 
     for (const { key, weight: aw, display } of attrsOf(w)) {
-      const slot = attrs.get(key) || { key, display, sum: 0, weightSum: 0, n: 0, rated: 0, support: [], types: new Set() }
+      const slot = attrs.get(key) || {
+        key, display, sum: 0, weightSum: 0, n: 0, rated: 0, support: [], types: new Set(), byType: {},
+      }
       slot.sum += dev * weight * aw
       slot.weightSum += weight * aw
+      /*
+       * The same evidence, kept apart by medium. Pooled, six thousand
+       * playlist tracks owned every decade slot — 1,159 of the 1,264 things
+       * behind "1990s" were songs — and because a handful of films had
+       * touched the slot too, that music-made score drove film suggestions
+       * at full weight. Scoring reads the candidate's own medium first; see
+       * evidenceFor.
+       */
+      const bt = (slot.byType[w.type] ||= { sum: 0, weightSum: 0, n: 0 })
+      bt.sum += dev * weight * aw
+      bt.weightSum += weight * aw
+      bt.n += 1
       slot.n += 1
       if (w.rating != null) slot.rated += 1
       slot.types.add(w.type)
@@ -402,6 +480,32 @@ export function buildProfile() {
   const pickTop = (prefix, minN) => list
     .filter((a) => a.key.startsWith(prefix) && a.n >= Math.max(minN, MIN_SUPPORT) && a.score > 0)
     .sort((a, b) => b.score * b.confidence - a.score * a.confidence)
+
+  /*
+   * The same lists, per medium.
+   *
+   * The global top forty genres were all music after the playlist arrived,
+   * and candidatesForType filtered that forty down to the ones a film could
+   * use: none. Every film, book and board game suggestion had been running
+   * on seed titles alone for three weeks. Ranked by each medium's own
+   * evidence, with at least the usual support in that medium.
+   */
+  const perType = {}
+  for (const type of Object.keys(countByType)) {
+    const top = (prefix, minN, limit) => list
+      .filter((a) => a.key.startsWith(prefix))
+      .map((a) => ({ a, ev: evidenceFor(a, type), own: a.byType[type]?.n || 0 }))
+      .filter(({ ev, own }) => own >= Math.max(minN, MIN_SUPPORT) && ev.score > 0)
+      .sort((x, y) => y.ev.score * y.ev.confidence - x.ev.score * x.ev.confidence)
+      .slice(0, limit)
+      .map(({ a }) => a)
+    perType[type] = {
+      topCreators: top('creator:', 2, 25),
+      topGenres: top('genre:', 2, 40),
+      topKeywords: top('keyword:', 2, 20),
+      topDecades: top('decade:', 3, 5),
+    }
+  }
 
   /*
    * What the shelf actually looks like, genre by genre: the share of your
@@ -436,6 +540,7 @@ export function buildProfile() {
       rated: allRated.length,
       works: new Set(works.map((w) => w.id)).size,
     },
+    perType,
     topCreators: pickTop('creator:', 2).slice(0, 25),
     topGenres: pickTop('genre:', 2).slice(0, 40),
     topKeywords: pickTop('keyword:', 2).slice(0, 20),
@@ -589,7 +694,8 @@ export async function candidatesForType(type, profile, { breadth = 1, crowd = nu
     return c.types.includes(type) && roles.includes(role) && role !== 'Cast'
   }
 
-  let creators = profile.topCreators.filter(ofType).slice(0, Math.round(6 * breadth))
+  const own = profile.perType?.[type]
+  let creators = (own?.topCreators ?? profile.topCreators).filter(ofType).slice(0, Math.round(6 * breadth))
 
   /*
    * A new shelf has nothing with four works behind it.
@@ -610,7 +716,7 @@ export async function candidatesForType(type, profile, { breadth = 1, crowd = nu
       .sort((a, b) => b.score * b.confidence - a.score * a.confidence)
       .slice(0, Math.round(3 * breadth))
   }
-  const genres = profile.topGenres
+  const genres = (own?.topGenres ?? profile.topGenres)
     .filter((g) => g.types.includes(type))
     .filter((g) => !TOO_BROAD.test(g.display || '') && !JUVENILE.test(g.key))
     .slice(0, Math.round((type === 'book' || type === 'audiobook' ? 7 : 4) * breadth))
@@ -1177,23 +1283,21 @@ export function rank(candidates, profile, {
       if (!slot) continue
       const kind = key.split(':')[0]
       /*
-       * A genre learnt from your TV ratings should nudge, not drive, a book
-       * pick. Film and TV are close enough cousins that a film taste for
-       * dark comedy is most of what is known about your TV taste.
+       * What this attribute says about the candidate's own medium: its own
+       * evidence in full, near relations damped, the rest damped further and
+       * never allowed to outweigh it. See evidenceFor.
        */
-      const sameFamily = (a, b) => (a === 'film' && b === 'tv') || (a === 'tv' && b === 'film')
-      const crossMedia = slot.types.includes(c.type) ? 1
-        : slot.types.some((t) => sameFamily(t, c.type)) ? 0.7 : 0.4
+      const ev = evidenceFor(slot, c.type)
       // Thin evidence can colour a recommendation but must not choose it.
-      const support = slot.n >= MIN_SUPPORT ? 1 : 0.25
+      const support = ev.n >= MIN_SUPPORT ? 1 : 0.25
       /*
        * The angle's say over this kind of evidence. A negative multiplier
        * inverts it, which is what makes "corners you have not been to" look
        * for the decades you have been avoiding rather than the ones you live in.
        */
       const lens = angle.kind?.[kind] ?? 1
-      const contribution = slot.score * slot.confidence * (KIND_WEIGHT[kind] ?? 0.4)
-        * weight * crossMedia * support * lens
+      const contribution = ev.score * ev.confidence * (KIND_WEIGHT[kind] ?? 0.4)
+        * weight * support * lens
       contributions.push({ key, slot, contribution })
     }
     contributions.sort((a, b) => b.contribution - a.contribution)
@@ -1351,6 +1455,10 @@ export function rank(candidates, profile, {
    */
   const pool = scored.slice(0, Math.max(limit * 25, 400))
   const shelf = profile.genreShare?.[pool[0]?.type] || profile.genreShare?.[Object.keys(profile.genreShare || {})[0]]
+  /* Worked out once each: the loop below reads them limit × pool times, and
+     shelvesOf is nine regular expressions over six subjects a book. */
+  const shelvesMemo = new Map(pool.map((c) => [c, shelvesOf(c)]))
+  const seedsMemo = new Map(pool.map((c) => [c, seedsOf(c)]))
 
   while (picked.length < limit && pool.length) {
     let bestIdx = -1
@@ -1364,8 +1472,8 @@ export function rank(candidates, profile, {
         if (n) penalty += DIVERSITY.creator * n
       }
       // Something with no shelf neither helps nor hurts the mix.
-      penalty += DIVERSITY.calibration * miscalibration(shelf, shelvesOf(c), genreCount, picked.length)
-      for (const s of seedsOf(c)) {
+      penalty += DIVERSITY.calibration * miscalibration(shelf, shelvesMemo.get(c), genreCount, picked.length)
+      for (const s of seedsMemo.get(c)) {
         const n = seedCount.get(s) || 0
         if (n) penalty += DIVERSITY.seed * n
       }
@@ -1380,8 +1488,8 @@ export function rank(candidates, profile, {
       const k = String(cr.name).toLowerCase()
       creatorCount.set(k, (creatorCount.get(k) || 0) + 1)
     }
-    for (const k of shelvesOf(chosen)) genreCount.set(k, (genreCount.get(k) || 0) + 1)
-    for (const s of seedsOf(chosen)) seedCount.set(s, (seedCount.get(s) || 0) + 1)
+    for (const k of shelvesMemo.get(chosen)) genreCount.set(k, (genreCount.get(k) || 0) + 1)
+    for (const s of seedsMemo.get(chosen)) seedCount.set(s, (seedCount.get(s) || 0) + 1)
   }
 
   return picked
@@ -1425,8 +1533,16 @@ async function hydrateDetails(type, shortlist) {
  * first line. Only the final list, one lookup each, cached for a week.
  */
 async function hydrateBooks(picks) {
-  for (const p of picks) {
-    if (p.provider !== 'goodbooks' || !p.isbn) continue
+  const BATCH = 4
+  const wanted = picks.filter((p) => p.provider === 'goodbooks' && p.isbn)
+  for (let i = 0; i < wanted.length; i += BATCH) {
+    await Promise.all(wanted.slice(i, i + BATCH).map((p) => hydrateBook(p)))
+  }
+  return picks
+}
+
+async function hydrateBook(p) {
+  {
     /*
      * Both, not one or the other. Open Library answers for almost every ISBN
      * but has a cover for only some of them, and until default=false it said
@@ -1440,7 +1556,7 @@ async function hydrateBooks(picks) {
       gbooks.hasKey() ? gbooks.byIsbn(p.isbn, p.type).catch(() => null) : null,
     ])
     const found = olFound || gbFound
-    if (!found) continue
+    if (!found) return
     p.olid = found.olid || p.olid
     p.poster_url = gbFound?.poster_url || olFound?.poster_url || p.poster_url
     p.overview = p.overview || found.overview
@@ -1448,7 +1564,6 @@ async function hydrateBooks(picks) {
     if (found.genres?.length) p.genres = found.genres
     p.external_rating = found.external_rating ?? p.external_rating
   }
-  return picks
 }
 
 /** Put artwork on the final shortlist (one batched request for Wikidata picks). */
@@ -1809,21 +1924,66 @@ function distastePenalty(c, distaste, profile) {
 /** The "your taste, in numbers" panel. */
 export function profileSummary() {
   const p = buildProfile()
-  const fmt = (list, label) => list.slice(0, 8).map((a) => ({
+  /*
+   * A turn each, medium by medium.
+   *
+   * The pooled top eight of anything is eight music entries now, which
+   * made the taste panel a page about metal. Taking the best of each medium
+   * in turn — film, then TV, then books, and round again — shows the whole
+   * library, scored by each medium's own evidence.
+   */
+  const media = Object.keys(p.perType || {})
+  /* Whichever medium has most to say about an attribute, for labelling a
+     pooled entry that belongs to no single one. */
+  const mainType = (a) => Object.entries(a.byType || {})
+    .sort((x, y) => y[1].n - x[1].n)[0]?.[0] || media[0]
+
+  const roundRobin = (field, pooled, limit) => {
+    const out = []
+    const seen = new Set()
+    for (let i = 0; out.length < limit; i++) {
+      let any = false
+      for (const type of media) {
+        const a = p.perType[type][field][i]
+        if (!a) continue
+        any = true
+        if (seen.has(a.key) || out.length >= limit) continue
+        seen.add(a.key)
+        out.push({ a, type })
+      }
+      if (!any) break
+    }
+    /*
+     * A young library has nothing with four entries behind it in any single
+     * medium, so the per-medium lists come back empty and the panel with
+     * them. The pooled list is the right answer there — it is only on a
+     * library lopsided enough for one medium to own every slot that pooling
+     * misleads, and by then the lists above are full.
+     */
+    for (const a of pooled) {
+      if (out.length >= limit) break
+      if (seen.has(a.key)) continue
+      seen.add(a.key)
+      out.push({ a, type: mainType(a) })
+    }
+    return out
+  }
+  const fmt = (list, label) => list.map(({ a, type }) => ({
     label: a.display || (a.key.includes('|') ? a.key.split('|')[1] : a.key.split(':')[1]),
     role: a.key.startsWith('creator:') ? a.key.replace('creator:', '').split('|')[0] : label,
-    score: Math.round(a.score * 100) / 100,
-    n: a.n,
+    type,
+    score: Math.round(evidenceFor(a, type).score * 100) / 100,
+    n: a.byType?.[type]?.n ?? a.n,
     support: a.support.map((s) => ({ id: s.id, title: s.title, rating: s.rating })),
   }))
   return {
     counts: p.counts,
     globalMean: Math.round(p.globalMean * 100) / 100,
     meanByType: Object.fromEntries(Object.entries(p.meanByType).map(([k, v]) => [k, Math.round(v * 100) / 100])),
-    creators: fmt(p.topCreators, 'creator'),
-    genres: fmt(p.topGenres, 'genre'),
-    keywords: fmt(p.topKeywords, 'keyword'),
-    decades: fmt(p.topDecades, 'decade'),
+    creators: fmt(roundRobin('topCreators', p.topCreators, 12), 'creator'),
+    genres: fmt(roundRobin('topGenres', p.topGenres, 12), 'genre'),
+    keywords: fmt(roundRobin('topKeywords', p.topKeywords, 12), 'keyword'),
+    decades: fmt(roundRobin('topDecades', p.topDecades, 8), 'decade'),
     favourites: p.favourites.slice(0, 12).map((f) => ({ id: f.id, title: f.title, rating: f.rating, type: f.type, year: f.year })),
   }
 }

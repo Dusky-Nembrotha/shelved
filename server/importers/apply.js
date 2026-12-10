@@ -238,6 +238,9 @@ function findExistingWork(r) {
   const norm = normaliseTitle(r.title)
   // An audiobook of a book you already have is that same book.
   const type = r.type === 'audiobook' ? 'book' : (r.type || '')
-  const rows = all('SELECT id, title, year, poster_url FROM works WHERE type = ?', type)
-  return rows.find((w) => normaliseTitle(w.title) === norm && (!r.year || !w.year || Math.abs(w.year - r.year) <= 1))
+  // Through the stored normalised title and its index — the same scan that
+  // made a six-thousand-row import quadratic was still here on the
+  // recommendations path, once per imported watchlist row.
+  const rows = all('SELECT id, title, year, poster_url FROM works WHERE type = ? AND norm_title = ?', type, norm)
+  return rows.find((w) => !r.year || !w.year || Math.abs(w.year - r.year) <= 1)
 }

@@ -210,7 +210,9 @@ router.get('/works', (req, res) => {
    */
   const liveOnly = req.query.exclude === 'backfill'
   if (liveOnly) outer.push('live_count > 0')
-  if (status === 'logged') outer.push(liveOnly ? 'live_count > 0' : 'entry_count > 0')
+  // The status filter is independent of the diary filter; "logged" is the
+  // one case the diary filter already answers.
+  if (status === 'logged') { if (!liveOnly) outer.push('entry_count > 0') }
   else if (status === 'unlogged') outer.push('entry_count = 0')
   else if (status) { outer.push('status = ?'); outerParams.push(String(status)) }
 
