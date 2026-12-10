@@ -53,13 +53,25 @@ export function prioritise(works) {
   return ids.length
 }
 
+/*
+ * How long a "nothing found" answer is allowed to stand before it is worth
+ * asking again. Three hundred and twenty-eight of the playlist's tracks have
+ * no cover anywhere iTunes can see, and they were being looked up again on
+ * every single restart — six minutes of rate-limited requests to be told the
+ * same thing. A cover that appears later will be found within the week.
+ */
+const RETRY_AFTER_DAYS = 7
+
 export function queueAll({ onlyMissing = true, type, force = false } = {}) {
   const rows = all(
     `SELECT id FROM works
       WHERE (? IS NULL OR type = ?)
-        AND (? = 0 OR poster_url IS NULL OR enriched_at IS NULL)
+        AND (? = 0
+             OR enriched_at IS NULL
+             OR (poster_url IS NULL
+                 AND enriched_at < datetime('now', ?)))
       ORDER BY id DESC`,
-    type || null, type || null, onlyMissing ? 1 : 0,
+    type || null, type || null, onlyMissing ? 1 : 0, `-${RETRY_AFTER_DAYS} days`,
   )
   return queueEnrichment(rows.map((r) => r.id), { force })
 }
