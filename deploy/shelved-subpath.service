@@ -3,22 +3,25 @@ Description=Shelved — a log of everything you watch, read and listen to
 Documentation=https://github.com/Dusky-Nembrotha/shelved
 After=network-online.target
 Wants=network-online.target
-# The code lives on the external SSD, which udisks mounts after boot.
-RequiresMountsFor=/media/charlie/Extreme SSD
+# These belong in [Unit]; in [Service] systemd ignores StartLimitIntervalSec.
+StartLimitBurst=5
+StartLimitIntervalSec=120
+# The code lives on the external SSD (ext4, mounted from /etc/fstab since
+# 13 Nov 2026). The quotes are required: without them systemd splits on the
+# space, decides "SSD" is not an absolute path, and ignores the whole line.
+RequiresMountsFor="/media/charlie/Extreme SSD"
 
 [Service]
 Type=simple
 User=charlie
 Group=charlie
-WorkingDirectory=/media/charlie/Extreme SSD/Claude Code/My Media
+WorkingDirectory=/media/charlie/Extreme SSD/Claude Code/Shelved
 ExecStart=/home/charlie/.nvm/versions/node/v22.23.2/bin/node server/index.js
 Environment=NODE_ENV=production
 Environment=PORT=4123
 Environment=SHELVED_BASE_PATH=/media
 Restart=always
 RestartSec=5
-StartLimitBurst=5
-StartLimitIntervalSec=120
 StandardOutput=journal
 StandardError=journal
 SyslogIdentifier=shelved
