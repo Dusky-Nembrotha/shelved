@@ -1,6 +1,6 @@
 import express from 'express'
 import { existsSync, readFileSync, statSync } from 'node:fs'
-import { get, DB_PATH } from './lib/db.js'
+import { all, get, DB_PATH } from './lib/db.js'
 import { scheduleBackups } from './lib/backup.js'
 import { pruneCache } from './lib/http.js'
 import { join } from 'node:path'
@@ -16,7 +16,7 @@ import { startRecWarmer } from './recwarm.js'
 import { router as auth } from './routes/auth.js'
 import { requireAuth, applyEnvPassword } from './lib/auth.js'
 import { queueAll, queueAllRecArtwork } from './enrich.js'
-import { ARTWORK_DIR } from './lib/artwork.js'
+import { ARTWORK_DIR, pruneArtwork } from './lib/artwork.js'
 
 /*
  * A promise nobody caught must not take the app down.
@@ -137,6 +137,29 @@ app.listen(PORT, '0.0.0.0', () => {
 
   // A daily snapshot, taken by the app rather than left to anyone remembering.
   scheduleBackups()
+
+  // And a daily sweep of cached artwork nothing points at any more: a
+  // cover replaced by a better one, a work deleted, a note ticked off and
+  // removed, all leave their image behind. Anything a record points at is
+  // kept, and so is anything from the last month (see pruneArtwork).
+  const sweepArtwork = () => {
+    // Whatever goes wrong here — the directory gone, the database busy —
+    // is a sweep missed, not a server down: a throw out of a timer is
+    // uncaught, and the rejection handler above does not see it.
+    try {
+      const keep = [
+        ...all("SELECT poster_url p FROM works WHERE poster_url LIKE '/artwork/%'"),
+        ...all("SELECT backdrop_url p FROM works WHERE backdrop_url LIKE '/artwork/%'"),
+        ...all("SELECT poster_url p FROM recs WHERE poster_url LIKE '/artwork/%'"),
+      ].map((r) => r.p)
+      const gone = pruneArtwork(keep)
+      if (gone) console.log(`  swept ${gone} cached images nothing points at`)
+    } catch (err) {
+      console.error(`  artwork sweep skipped: ${err.message}`)
+    }
+  }
+  setTimeout(sweepArtwork, 5 * 60 * 1000).unref?.()
+  setInterval(sweepArtwork, 24 * 60 * 60 * 1000).unref?.()
 
   // Expired provider responses, swept out hourly so they cannot pile up.
   const sweep = () => {

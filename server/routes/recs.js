@@ -420,7 +420,9 @@ router.post('/recommendations/log', async (req, res) => {
   // not be moved to whatever its old title resolves to now. Same rule as /log.
   // And about this release, by the one rule (lib/notes.js): a 1984 note
   // correctly named must still not be closed against a 2021 pick.
-  if (own && (own.work_id == null || own.work_id === work.id) && linkHolds(work, own) && yearsAgree(seed.year, noteYear(own))) {
+  // An unlinked note answers only to its own title (see /log).
+  const about = own && (own.work_id == null ? sameTitle(own.title, work.title) : own.work_id === work.id)
+  if (about && linkHolds(work, own) && yearsAgree(seed.year, noteYear(own))) {
     // And fill a type the note never had, so the list it belongs to can see it.
     run("UPDATE recs SET status = 'done', acted_at = datetime('now'), work_id = ?, type = coalesce(nullif(type, ''), ?) WHERE id = ?", work.id, work.type, own.id)
   }

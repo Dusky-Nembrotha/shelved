@@ -6,7 +6,7 @@ import { openNoteAsSeen, linkedWorkFor, linkHolds } from '../lib/notes.js'
 import { searchProviders, searchAllTypes, bookNoise, enrich, screenRatings, chooseBest, tmdb, ol, itunes, mb, wiki, wikidata, omdb, gbooks, imdbdata, steam, boardgame } from '../providers/index.js'
 import { foldGenres, genreFacets, matchesGenre } from '../lib/genres.js'
 import * as bgg from '../providers/bgg.js'
-import { cacheArtwork, cachedPathFor } from '../lib/artwork.js'
+import { cacheArtwork, cachedPathFor, allowedArtworkUrl } from '../lib/artwork.js'
 import { join } from 'node:path'
 import { DATA_DIR } from '../lib/db.js'
 import { qualityOf } from '../lib/imagesize.js'
@@ -669,6 +669,8 @@ router.post('/works/:id/artwork', async (req, res) => {
   if (!work) return res.status(404).json({ error: 'Not found' })
   const url = String(req.body?.url || '').trim()
   if (!url) return res.status(400).json({ error: 'A url is required' })
+  // Only from where covers come from: see allowedArtworkUrl.
+  if (!allowedArtworkUrl(url)) return res.status(403).json({ error: 'Not an artwork host' })
 
   const art = await cacheArtwork(url, { timeout: 40000 })
   if (!art?.path) return res.status(502).json({ error: 'That image could not be fetched' })
@@ -711,28 +713,12 @@ router.get('/artwork/candidates', async (req, res) => {
  * URL on request is an open relay into whatever this machine can reach, and
  * this one answers from the public internet.
  */
-const ARTWORK_HOSTS = new Set([
-  'covers.openlibrary.org',
-  'books.google.com', 'books.googleusercontent.com',
-  'image.tmdb.org',
-  'upload.wikimedia.org', 'commons.wikimedia.org', 'en.wikipedia.org',
-  'cf.geekdo-images.com',
-  'coverartarchive.org', 'ia801504.us.archive.org',
-  'cdn.cloudflare.steamstatic.com', 'shared.akamai.steamstatic.com',
-  'm.media-amazon.com',
-])
-
 router.get('/artwork/fetch', async (req, res) => {
   const raw = String(req.query.url || '')
-  let url
-  try { url = new URL(raw) } catch { return res.status(400).json({ error: 'Not a URL' }) }
-  if (url.protocol !== 'https:') return res.status(400).json({ error: 'https only' })
-
-  const host = url.hostname.toLowerCase()
-  const allowed = ARTWORK_HOSTS.has(host)
-    // Apple serve artwork from a numbered fleet of mzstatic hosts.
-    || /^is\d-ssl\.mzstatic\.com$/.test(host)
-  if (!allowed) return res.status(403).json({ error: 'Not an artwork host' })
+  try { new URL(raw) } catch { return res.status(400).json({ error: 'Not a URL' }) }
+  // The allowlist lives with the fetcher (lib/artwork.js), which applies it
+  // again on every redirect hop.
+  if (!allowedArtworkUrl(raw)) return res.status(403).json({ error: 'Not an artwork host' })
 
   const got = await cacheArtwork(raw).catch(() => null)
   if (!got?.path) return res.status(404).json({ error: 'No image there' })
@@ -2002,7 +1988,13 @@ router.post('/log', (req, res) => {
   if (rec_id !== undefined && !(typeof rec_seen?.title === 'string' && rec_seen.title.trim())) {
     return res.status(400).json({ error: 'Say which note that is (rec_seen.title)' })
   }
-  let id = work_id
+  // A positive whole number, sent as one or as its digits, so that the note's
+  // linked id can be compared to it. Anything else counts as no id at all.
+  const givenId = typeof work_id === 'number' ? work_id
+    : typeof work_id === 'string' && /^[1-9]\d*$/.test(work_id) ? Number(work_id)
+      : null
+  const byId = Number.isSafeInteger(givenId) && givenId > 0
+  let id = byId ? givenId : null
   // The year the pick states, in its field or its title, decides which
   // record it lands on and which note it answers.
   const pickYear = work ? noteYear(work) : null
@@ -2054,24 +2046,35 @@ router.post('/log', (req, res) => {
    * Opened from a card on the list, the log answers that card's note and no
    * other — two open notes for one title look alike to the matcher, which
    * would tick off the newer. The card's note is used only if it is still
-   * open and still what the card showed (see lib/notes.js); the work's own
-   * title is not consulted, since a provider may have filled it out to
-   * "Blade Runner 2049" from a note that said "Blade Runner". Otherwise
-   * nothing is closed, since the one asked for is not there to close.
+   * open and still what the card showed (see lib/notes.js). A linked note
+   * answers by its link, whatever the work is now called, since a provider
+   * may have filled the title out. An unlinked one answers only to its own
+   * title: the sheet may have resolved "Blade Runner" to "Blade Runner
+   * 2049" when the original was not to be found, and logging that must not
+   * tick the note off. Otherwise nothing is closed.
    */
   let note = null
   if (rec_id !== undefined) {
     // And about this release: a 1984 card must not be closed against 2021.
     // And the pick against the note directly, since a year's tolerance is
     // not transitive: a 2019 note on a 2020 work is not answered by 2021.
-    if (own && (own.work_id == null || own.work_id === id) && linkHolds(w, own) && yearsAgree(pickYear, noteYear(own))) note = own
+    // An unlinked note answers only to its own title: the sheet may have
+    // resolved "Blade Runner" to "Blade Runner 2049" when the original
+    // was not to be found, and logging that must not tick the note off.
+    const about = own && (own.work_id == null ? sameTitle(own.title, w.title) : own.work_id === id)
+    if (about && linkHolds(w, own) && yearsAgree(pickYear, noteYear(own))) note = own
   } else {
-    note = w && recFor(w, { openOnly: true, format: logged, year: work_id ? null : pickYear })
+    note = w && recFor(w, { openOnly: true, format: logged, year: byId ? null : pickYear })
   }
   if (note) {
     run("UPDATE recs SET status = 'done', acted_at = datetime('now'), work_id = ? WHERE id = ?", id, note.id)
   }
-  res.json({ ok: true, entry_id: Number(stmt.lastInsertRowid), work: workWithStats(id) })
+  // Whether the card's note was ticked off, and if not why, so the sheet
+  // can say so in the server's own terms rather than guess at them.
+  const noteKept = note || !own ? null
+    : own.work_id == null ? (sameTitle(own.title, w.title) ? 'other_release' : 'other_title')
+      : own.work_id !== id ? 'other_work' : 'other_release'
+  res.json({ ok: true, entry_id: Number(stmt.lastInsertRowid), work: workWithStats(id), note_closed: Boolean(note), note_kept: noteKept })
 })
 
 router.patch('/entries/:id', (req, res) => {

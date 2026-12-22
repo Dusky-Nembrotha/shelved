@@ -48,9 +48,12 @@ function decode(buf, encoding) {
 }
 
 /** Resolves to `{ status, ok, headers, body }` (a Buffer); rejects on transport failure. */
-export function fetchBuffer(target, { headers = {}, timeout = 15000, redirects = 3, method = 'GET', body = null } = {}) {
+export function fetchBuffer(target, { headers = {}, timeout = 15000, redirects = 3, method = 'GET', body = null, allowHop = null } = {}) {
   return new Promise((resolve, reject) => {
     const url = new URL(target)
+    // The same check on every hop: a permitted host that redirects to a
+    // forbidden one must not be a way through.
+    if (allowHop && !allowHop(url.toString())) return reject(new Error(`Refused to fetch ${url.host}`))
     const mod = url.protocol === 'http:' ? http : https
     const req = mod.request(
       url,
@@ -69,7 +72,7 @@ export function fetchBuffer(target, { headers = {}, timeout = 15000, redirects =
         if (loc && res.statusCode >= 300 && res.statusCode < 400 && redirects > 0) {
           res.resume()
           return fetchBuffer(new URL(loc, url).toString(), {
-            headers, timeout, redirects: redirects - 1, method, body,
+            headers, timeout, redirects: redirects - 1, method, body, allowHop,
           })
             .then(resolve, reject)
         }

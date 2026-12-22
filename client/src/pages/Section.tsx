@@ -696,7 +696,9 @@ function PlannedList({ type }: { type: MediaType }) {
         <Preview
           target={preview}
           onClose={() => setPreview(null)}
-          onLogged={() => { setPreview(null); reload(); void refresh() }}
+          // The sheet leaves the saying of it to whoever asked: Find and
+          // Suggestions show a card, this page a line.
+          onLogged={(t) => { setPreview(null); if (!t.noticed) toast(`${SECTION_META[t.type].verb} ${t.title}`); reload(); void refresh() }}
           onRemoved={() => { setPreview(null); reload(); void refresh() }}
         />
       )}

@@ -59,7 +59,7 @@ export function Preview({ target, onClose, onLogged, onRemoved }: {
   target: PreviewTarget
   onClose: () => void
   /** Told what was created, so the caller can offer a rating and a date. */
-  onLogged?: (thing: { workId: number; entryId: number | null; title: string; type: MediaType; consumedOn: string | null }) => void
+  onLogged?: (thing: { workId: number; entryId: number | null; title: string; type: MediaType; consumedOn: string | null; noticed?: boolean }) => void
   /** Told when it was taken off the to-watch list, so the list can redraw. */
   onRemoved?: () => void
 }) {
@@ -158,7 +158,7 @@ export function Preview({ target, onClose, onLogged, onRemoved }: {
             ? `${name} is back on your ${meta.planned.toLowerCase()} list`
             : `${name} added to ${meta.planned.toLowerCase()}`)
       } else {
-        const res = await api.post<{ work: { id: number; title: string }; entry_id: number }>('/log', {
+        const res = await api.post<{ work: { id: number; title: string }; entry_id: number; note_closed?: boolean; note_kept?: 'other_title' | 'other_release' | 'other_work' | null }>('/log', {
           work: {
             type: target.type,
             title: p?.title ?? target.title,
@@ -191,12 +191,24 @@ export function Preview({ target, onClose, onLogged, onRemoved }: {
             ? { title: target.title, type: target.type, year: target.recYear ?? null }
             : data?.list_note ?? undefined,
         })
+        // Found as something else, logged as that: the note was not ticked
+        // off, since it may be for a different film of nearly that name —
+        // and that is said whether or not the page behind has its own
+        // follow-up, since the list cards are exactly where it happens. Said
+        // only as far as the server says: "not ticked off", not "still
+        // there", since the note may have gone another way meanwhile.
+        const kept = listId != null && res.note_kept === 'other_title'
+        if (kept) {
+          toast(`${meta.verb} ${res.work.title} — not ticked off as "${target.title}", which is a different title`)
+        }
         if (onLogged) {
           onLogged({
             workId: res.work.id, entryId: res.entry_id, title: res.work.title,
             type: target.type, consumedOn: target.consumedOn ?? null,
+            // Already confirmed above, so the page need not say it again.
+            noticed: kept,
           })
-        } else {
+        } else if (!kept) {
           toast(`${meta.verb} ${res.work.title}`)
         }
       }
