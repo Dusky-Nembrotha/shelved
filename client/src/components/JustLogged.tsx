@@ -5,7 +5,7 @@ import { Icon } from './Icon'
 import { Stars } from './Stars'
 import { api } from '../lib/api'
 import { useApp } from '../lib/store'
-import { SECTION_META, fmtDate } from '../lib/format'
+import { SECTION_META, fmtDate, todayIso } from '../lib/format'
 import type { MediaType } from '../lib/types'
 
 export interface LoggedThing {
@@ -33,7 +33,7 @@ export function JustLogged({ thing, onClose }: { thing: LoggedThing; onClose: ()
   const { toast, refresh } = useApp()
 
   const [rating, setRating] = useState<number | null>(null)
-  const [date, setDate] = useState(thing.consumedOn || new Date().toISOString().slice(0, 10))
+  const [date, setDate] = useState(thing.consumedOn || todayIso())
   const [noDate, setNoDate] = useState(!thing.consumedOn)
   const [saving, setSaving] = useState(false)
 
@@ -98,8 +98,8 @@ export function JustLogged({ thing, onClose }: { thing: LoggedThing; onClose: ()
               onChange={(e) => { setDate(e.target.value); setNoDate(false) }}
             />
             <button
-              className={`chip${!noDate && date === new Date().toISOString().slice(0, 10) ? ' is-on' : ''}`}
-              onClick={() => { setNoDate(false); setDate(new Date().toISOString().slice(0, 10)) }}
+              className={`chip${!noDate && date === todayIso() ? ' is-on' : ''}`}
+              onClick={() => { setNoDate(false); setDate(todayIso()) }}
             >
               Today
             </button>

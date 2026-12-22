@@ -1,6 +1,6 @@
 import { StrictMode, useCallback, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { BrowserRouter, Routes, Route, Link, Navigate, useLocation } from 'react-router-dom'
+import { BrowserRouter, Routes, Route, Link, Navigate, useLocation, useParams } from 'react-router-dom'
 import './styles/tokens.css'
 import './styles/base.css'
 import './styles/app.css'
@@ -44,6 +44,17 @@ function NotFound() {
   )
 }
 
+/*
+ * One page per title. Keyed on the id so that moving from one work to the
+ * next starts afresh — otherwise the previous title stays on screen until
+ * the new one loads, stays for good if it never does, and an open sheet
+ * carries its choices across. A refetch of the same work keeps its state.
+ */
+function WorkRoute() {
+  const { id } = useParams()
+  return <WorkPage key={id} />
+}
+
 function Root() {
   const [status, setStatus] = useState<Status | null>(null)
 
@@ -83,7 +94,7 @@ function Root() {
             <Route path="/tracks" element={<Navigate to="/music" replace />} />
             <Route path="/find" element={<FindPage />} />
             {/* Audiobooks folded into books; old links and bookmarks still work. */}
-            <Route path="/work/:id" element={<WorkPage />} />
+            <Route path="/work/:id" element={<WorkRoute />} />
             <Route path="/inbox" element={<InboxPage />} />
             <Route path="/stats" element={<StatsPage />} />
             <Route path="/import" element={<ImportPage />} />

@@ -18,6 +18,32 @@ import { requireAuth, applyEnvPassword } from './lib/auth.js'
 import { queueAll, queueAllRecArtwork } from './enrich.js'
 import { ARTWORK_DIR } from './lib/artwork.js'
 
+/*
+ * A promise nobody caught must not take the app down.
+ *
+ * Node exits on an unhandled rejection, and Express 4 does not catch one
+ * from an async handler — so every awaited provider call has been catching
+ * for itself, and the first one that forgot would have stopped the service
+ * until systemd brought it back. guardAsync below routes those to the error
+ * handler so the request still gets an answer; this is the net under that.
+ */
+process.on('unhandledRejection', (err) => {
+  console.error('[unhandled rejection]', err)
+})
+
+/** Hand a rejected async handler to Express's error handler instead of to nobody. */
+function guardAsync(router) {
+  for (const layer of router.stack) {
+    if (!layer.route) continue
+    for (const l of layer.route.stack) {
+      const fn = l.handle
+      if (fn.constructor.name !== 'AsyncFunction') continue
+      l.handle = (req, res, next) => fn(req, res, next).catch(next)
+    }
+  }
+  return router
+}
+
 const app = express()
 const PORT = Number(process.env.PORT || 4123)
 // Must match the SHELVED_BASE_PATH the client was built with.
@@ -38,15 +64,15 @@ if (applyEnvPassword()) console.log('  password set from SHELVED_PASSWORD')
 // same-origin images let the client sample their colours.
 app.use(`${BASE}/artwork`, express.static(ARTWORK_DIR, { maxAge: '30d', immutable: true }))
 
-app.use(`${BASE}/api`, auth)
+app.use(`${BASE}/api`, guardAsync(auth))
 app.use(`${BASE}/api`, requireAuth)
-app.use(`${BASE}/api`, library)
-app.use(`${BASE}/api`, recs)
-app.use(`${BASE}/api`, stats)
-app.use(`${BASE}/api`, imports)
-app.use(`${BASE}/api`, misc)
-app.use(`${BASE}/api`, connections)
-app.use(`${BASE}/api`, gigs)
+app.use(`${BASE}/api`, guardAsync(library))
+app.use(`${BASE}/api`, guardAsync(recs))
+app.use(`${BASE}/api`, guardAsync(stats))
+app.use(`${BASE}/api`, guardAsync(imports))
+app.use(`${BASE}/api`, guardAsync(misc))
+app.use(`${BASE}/api`, guardAsync(connections))
+app.use(`${BASE}/api`, guardAsync(gigs))
 
 app.use(`${BASE}/api`, (req, res) => res.status(404).json({ error: `No such endpoint: ${req.method} ${req.path}` }))
 app.use((err, req, res, next) => {

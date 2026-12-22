@@ -17,10 +17,17 @@ router.get('/settings', (req, res) => {
 router.put('/settings', (req, res) => {
   const before = getSettings()
   const patch = { ...req.body }
-  // Blank or masked values mean "leave the stored key alone".
-  for (const key of ['tmdb_api_key', 'omdb_api_key', 'google_books_api_key']) {
-    if (patch[key] === undefined) continue
-    if (patch[key] === '' || String(patch[key]).startsWith('•')) delete patch[key]
+  /*
+   * A masked value is the one the page was shown and means "leave it alone".
+   * Whitespace is nothing: the Remove button used to send a single space to
+   * clear a key, and a space is a truthy string, so hasKey() went on saying
+   * yes and every request went out with a blank key and failed.
+   */
+  for (const key of Object.keys(patch)) {
+    if (!key.endsWith('_api_key')) continue
+    const value = String(patch[key] ?? '').trim()
+    if (value.startsWith('•')) delete patch[key]
+    else patch[key] = value
   }
   const after = saveSettings(patch)
   // A newly added TMDB key makes much better film/TV metadata available.

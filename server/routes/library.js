@@ -1,7 +1,8 @@
 import { Router } from 'express'
-import { all, get, run, json } from '../lib/db.js'
+import { all, get, run, json, tx } from '../lib/db.js'
 import { WORK_CARD_SQL, workWithStats, upsertWork, hydrate } from '../lib/works.js'
-import { TYPES, SECTIONS, normaliseTitle, sortTitle, today, clamp } from '../lib/util.js'
+import { TYPES, SECTIONS, normaliseTitle, sortTitle, today, clamp, yearsAgree, sameTitle, titleKey, noteYear, nearYear } from '../lib/util.js'
+import { openNoteAsSeen, linkedWorkFor, linkHolds } from '../lib/notes.js'
 import { searchProviders, searchAllTypes, bookNoise, enrich, screenRatings, chooseBest, tmdb, ol, itunes, mb, wiki, wikidata, omdb, gbooks, imdbdata, steam, boardgame } from '../providers/index.js'
 import { foldGenres, genreFacets, matchesGenre } from '../lib/genres.js'
 import * as bgg from '../providers/bgg.js'
@@ -134,35 +135,43 @@ const SHELF = {
  */
 function ownedIndex() {
   const exact = new Map()
+  const near = new Map()
+  const undated = new Map()
   const byTitle = new Map()
   for (const w of all('SELECT id, type, title, year FROM works')) {
-    const base = `${w.type}|${normaliseTitle(w.title)}`
-    if (w.year != null) {
-      for (const y of [w.year - 1, w.year, w.year + 1]) {
-        if (!exact.has(`${base}|${y}`)) exact.set(`${base}|${y}`, w.id)
+    const base = `${w.type}|${titleKey(w.title)}`
+    // The year in the field or in the title: "Dune (1984)" is not undated.
+    const year = noteYear(w)
+    if (year != null) {
+      // Its own year outright; the neighbours only as a fallback, so that a
+      // 2020 record seen first cannot take 2021 from the 2021 record.
+      exact.set(`${base}|${year}`, w.id)
+      for (const y of [year - 1, year + 1]) {
+        if (!near.has(`${base}|${y}`)) near.set(`${base}|${y}`, w.id)
       }
     }
-    if (!byTitle.has(base)) byTitle.set(base, { id: w.id, year: w.year })
+    else if (!undated.has(base)) undated.set(base, w.id)
+    if (!byTitle.has(base)) byTitle.set(base, w.id)
   }
   return {
     get: (key, year) => {
-      if (year == null) return byTitle.get(key)?.id ?? null
-      const hit = exact.get(`${key}|${year}`)
+      if (year == null) return byTitle.get(key) ?? null
+      const hit = exact.get(`${key}|${year}`) ?? near.get(`${key}|${year}`)
       if (hit) return hit
       /*
-       * No year on the entry means it predates the field, so a title match is
-       * the best anyone can do. A year that simply differs is a different
-       * film, and saying otherwise is how the 2026 Resident Evil came to be
-       * badged as the 2002 one.
+       * No year on the record means it predates the field, so a title match
+       * is the best anyone can do — whichever undated record came first, not
+       * only if it happened to be the first of that title. A year that simply
+       * differs is a different film, and saying otherwise is how the 2026
+       * Resident Evil came to be badged as the 2002 one.
        */
-      const loose = byTitle.get(key)
-      return loose && loose.year == null ? loose.id : null
+      return undated.get(key) ?? null
     },
   }
 }
 
 function ownedId(type, title, year) {
-  return ownedIndex().get(`${type}|${normaliseTitle(title)}`, year ?? null)
+  return ownedIndex().get(`${type}|${titleKey(title)}`, year ?? null)
 }
 
 /** GET /api/works — the grid behind every section page. */
@@ -329,7 +338,197 @@ router.get('/works/:id', (req, res) => {
     .map((x) => cardOf(pool.find((p) => p.id === x.w.id)))
 
   prioritise([work, ...related])
-  res.json({ work, related })
+  res.json({ work, related, rec: recFor(work) })
+})
+
+/*
+ * The note this title has on the to-watch list, whatever state it is in.
+ *
+ * Found through the work first and the title second: a note ticked off from
+ * the list knows its work, one added from search before the title was ever
+ * logged does not.
+ */
+function recFor(work, { openOnly = false, format = null, year = null } = {}) {
+  const status = openOnly ? "AND status = 'open'" : ''
+  /*
+   * The year asked for, where there was one — a provider pick being logged
+   * names its own year, and the work it landed on may be a year off that.
+   * A note a year off the work in the other direction is two years off
+   * what was asked for, which is a different release.
+   */
+  const asked = (r) => yearsAgree(noteYear(r), year)
+  const workYear = noteYear(work)
+  // Linked, but still about this release: a note a year's correction has
+  // left on the wrong record must not be reopened or ticked off as it.
+  const linked = all(`SELECT id, type, status, added_at, acted_at, title, year, ? AS work_year FROM recs WHERE work_id = ? ${status}`, workYear, work.id)
+    .filter((r) => asked(r) && linkHolds(work, r))
+  /*
+   * An audiobook note is filed under 'audiobook' and its work under 'book',
+   * so both types are asked for.
+   */
+  const types = work.type === 'book' ? ['book', 'audiobook'] : [work.type]
+  const unlinked = all(
+    `SELECT id, type, status, added_at, acted_at, title, year FROM recs
+      WHERE work_id IS NULL AND ifnull(type, '') IN (${types.map(() => '?').join(', ')}) ${status}`,
+    ...types,
+  ).filter((r) => sameTitle(r.title, work.title) && yearsAgree(noteYear(r), workYear) && asked(r))
+
+  /*
+   * Open before closed, whichever group it is in — a note ticked off last
+   * year must not hide the one made last week for the same title, which is
+   * how /log left the new one open and the page offered to reopen the old.
+   * Then linked before merely matching, then a note that names a year over
+   * a bare title, then the newest.
+   */
+  /*
+   * What was just logged decides which note it answers: reading the
+   * paperback does not tick off "listen to the audiobook", and a note left
+   * open is a smaller wrong than one closed for the wrong reason. 'both'
+   * answers either. With no format given (the work page) every note counts.
+   */
+  const answers = format === 'audiobook' ? ['audiobook'] : format === 'both' ? ['book', 'audiobook'] : format ? ['book'] : null
+  // The year asked for, else the work's: exact first, then a year off, then
+  // none — the same order the preview and /recs use, so that all three
+  // agree on which note "the" note is.
+  const want = year ?? workYear
+  const near = (y) => nearYear(y, want)
+  const pool = [...linked.map((r) => ({ ...r, linked: true })), ...unlinked.map((r) => ({ ...r, linked: false }))]
+    .filter((r) => !answers || answers.includes(r.type))
+    .sort((a, b) =>
+      (a.status === 'open' ? 0 : 1) - (b.status === 'open' ? 0 : 1)
+      || (a.linked ? 0 : 1) - (b.linked ? 0 : 1)
+      // An undated note on a dated work ranks by the work's year, as the
+      // preview and /recs do.
+      || near(noteYear(a) ?? a.work_year) - near(noteYear(b) ?? b.work_year)
+      || b.id - a.id)
+  const hit = pool[0]
+  return hit ? { id: hit.id, type: hit.type, status: hit.status, added_at: hit.added_at, acted_at: hit.acted_at } : null
+}
+
+/**
+ * Back on the list.
+ *
+ * Ticking something off by mistake had no way back: the note was closed, the
+ * only Reopen button lived on a tab of the inbox, and the stray log entry and
+ * the library record it created were two more things to find and delete by
+ * hand. This does all of it from the page you are already on — reopens the
+ * note (or writes one, if the title never had one), and drops the entries
+ * and the record if asked to.
+ */
+router.post('/works/:id/want', (req, res) => {
+  const id = Number(req.params.id)
+  // Real booleans only: Boolean("false") is true.
+  const dropEntries = req.body?.drop_entries === true
+  const dropWork = req.body?.drop_work === true
+  /*
+   * The sheet says how many entries and list memberships it showed. If more
+   * exist now — logged again, or put on a list, from a page that had not
+   * refetched — deleting would be deleting something the person never agreed
+   * to lose. Checked before anything is read, let alone written, and as
+   * sent, not coerced: Number("1"), Number([1]) and Number(true) are all 1,
+   * and Number(null) is a 0 that would pass for an empty log.
+   */
+  const count = (v) => Number.isInteger(v) && v >= 0
+  const expected = req.body?.expect_entries
+  if (dropEntries && !count(expected)) {
+    return res.status(400).json({ error: 'Say how many entries you are removing (expect_entries)' })
+  }
+  const expectedLists = req.body?.expect_lists
+  if (dropWork && !count(expectedLists)) {
+    return res.status(400).json({ error: 'Say how many lists it is on (expect_lists)' })
+  }
+
+  const work = hydrate(get('SELECT * FROM works WHERE id = ?', id))
+  if (!work) return res.status(404).json({ error: 'Not found' })
+  /*
+   * And that it is still the record the sheet showed. Ids are reused: the
+   * highest-numbered work deleted elsewhere and another logged in its place
+   * would pass both counts and lose a title nobody agreed to lose. The sheet
+   * sends what it saw; a different title, type or year is refused.
+   */
+  const seen = req.body?.expect_work
+  // Whatever is being done to it — a note made for the wrong record is a
+  // wrong note, even if nothing was deleted.
+  if (!seen || typeof seen.title !== 'string') {
+    return res.status(400).json({ error: 'Say which record this is (expect_work)' })
+  }
+  // Years as the titles state them where the field is empty: "Dune (1984)"
+  // and "Dune (2021)" with no year field are not the same record.
+  const seenYear = noteYear(seen)
+  const workYear = noteYear(work)
+  const sameYear = seenYear == null || workYear == null || seenYear === workYear
+  if (!sameTitle(work.title, seen.title) || (seen.type && seen.type !== work.type) || !sameYear) {
+    return res.status(409).json({ error: `Record ${id} is ${work.title}${work.year ? ` (${work.year})` : ''} now, not ${seen.title} — reload the page and look again` })
+  }
+
+  /*
+   * Deleting the record cascades to its entries, so removing the work while
+   * keeping the history is not a thing that can be done — refuse it rather
+   * than do it quietly and report nothing removed.
+   */
+  const logged = get('SELECT count(*) c FROM entries WHERE work_id = ?', id).c
+  if (dropWork && logged && !dropEntries) {
+    return res.status(400).json({ error: `${work.title} has ${logged} log entr${logged === 1 ? 'y' : 'ies'}; remove those too or keep the record` })
+  }
+  if (dropEntries && expected !== logged) {
+    return res.status(409).json({ error: `${work.title} has ${logged} log entr${logged === 1 ? 'y' : 'ies'} now, not ${expected} — reload the page and look again` })
+  }
+  // Deleting the record cascades to its list memberships too.
+  const listed = get('SELECT count(*) c FROM list_items WHERE work_id = ?', id).c
+  if (dropWork && expectedLists !== listed) {
+    return res.status(409).json({ error: `${work.title} is on ${listed} list${listed === 1 ? '' : 's'} now, not ${expectedLists} — reload the page and look again` })
+  }
+
+  const out = tx(() => {
+    const existing = recFor(work)
+    let recId = existing?.id ?? null
+    let reopened = false
+    if (existing) {
+      // The note keeps the day it was made: that is the date it goes back with.
+      if (existing.status !== 'open') {
+        run("UPDATE recs SET status = 'open', acted_at = NULL WHERE id = ?", existing.id)
+        reopened = true
+      }
+      /*
+       * A note the inbox let through with no type would sit on no list at
+       * all, which is not where it was just promised to be. Blank only:
+       * an audiobook note on a book work stays an audiobook note.
+       */
+      run("UPDATE recs SET type = ? WHERE id = ? AND nullif(type, '') IS NULL", work.type, existing.id)
+      // And a title it has lost, before the work that still knows it may go.
+      // Blank as JavaScript sees it — SQL's trim() leaves tabs and newlines.
+      if (!String(get('SELECT title FROM recs WHERE id = ?', existing.id)?.title ?? '').trim()) {
+        run('UPDATE recs SET title = ? WHERE id = ?', work.title, existing.id)
+      }
+      /*
+       * Likewise the year and the cover: an undated note knew which release
+       * it was only through the record, and the sheet promises it keeps its
+       * cover. Both are filled before the record may go, never overwritten.
+       */
+      run(
+        `UPDATE recs SET year = coalesce(nullif(year, ''), ?), poster_url = coalesce(nullif(poster_url, ''), ?)
+          WHERE id = ?`,
+        noteYear(get('SELECT title, year FROM recs WHERE id = ?', existing.id)) ?? workYear, work.poster_url || null, existing.id,
+      )
+    } else {
+      const stmt = run(
+        `INSERT INTO recs (user_id, work_id, type, title, year, creators, poster_url, status, origin, added_at)
+         VALUES (?,?,?,?,?,?,?,'open','manual',?)`,
+        currentUserId(req), null, work.type, work.title, work.year ?? null,
+        JSON.stringify(work.creators.filter((c) => c.role !== 'Cast').slice(0, 3)), work.poster_url || null, today(),
+      )
+      recId = Number(stmt.lastInsertRowid)
+    }
+
+    let entriesRemoved = 0
+    if (dropEntries) entriesRemoved = run('DELETE FROM entries WHERE work_id = ?', id).changes
+    // The schema sets the note's work_id to NULL when the work goes.
+    if (dropWork) run('DELETE FROM works WHERE id = ?', id)
+    else run('UPDATE recs SET work_id = ? WHERE id = ?', id, recId)
+    return { recId, reopened, entriesRemoved }
+  })
+
+  res.json({ ok: true, rec_id: out.recId, reopened: out.reopened, entriesRemoved: out.entriesRemoved, workRemoved: dropWork })
 })
 
 router.patch('/works/:id', (req, res) => {
@@ -651,7 +850,7 @@ router.get('/creator', async (req, res) => {
     }
   }
   const role = [...roles.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] || null
-  const have = new Set(owned.map((w) => `${w.type}|${normaliseTitle(w.title)}`))
+  const have = new Set(owned.map((w) => `${w.type}|${titleKey(w.title)}`))
 
   if (req.query.more !== '1') {
     return res.json({ name, role, type, mine: owned.length, more: [] })
@@ -670,7 +869,7 @@ router.get('/creator', async (req, res) => {
   const more = []
   for (const c of found) {
     if (!c?.title) continue
-    const key = `${wanted}|${normaliseTitle(c.title)}`
+    const key = `${wanted}|${titleKey(c.title)}`
     if (have.has(key) || seen.has(key)) continue
     seen.add(key)
     more.push({
@@ -853,8 +1052,11 @@ router.get('/works/:id/series', async (req, res) => {
     if (author) {
       const entity = await wikidata.findEntity(author, 'book').catch(() => null)
       const works = entity ? await wikidata.seriesByAuthor(entity.qid).catch(() => []) : []
-      const mine = works.find((w) => normaliseTitle(w.title) === normaliseTitle(work.title)
-        || normaliseTitle(w.title).endsWith(normaliseTitle(work.title)))
+      // Equal, or ending with it — but an empty normalised title is a
+      // suffix of everything, so that comparison needs both sides to be something.
+      const norm = normaliseTitle(work.title)
+      const mine = works.find((w) => sameTitle(w.title, work.title)
+        || (norm && normaliseTitle(w.title).endsWith(norm)))
       if (mine?.series) {
         name = mine.series
         parts = works
@@ -875,14 +1077,16 @@ router.get('/works/:id/series', async (req, res) => {
    * many times you have been through it. A series row full of blank cards
    * next to the same books with covers elsewhere on the page looks broken.
    */
-  const owned = new Map(
-    all(`SELECT w.id, w.type, w.title, w.creators, w.poster_url,
+  const ownedByKey = new Map()
+  for (const w of all(`SELECT w.id, w.type, w.title, w.year, w.creators, w.poster_url,
                 (SELECT max(e.rating) FROM entries e WHERE e.work_id = w.id) rating,
                 (SELECT count(*) FROM entries e WHERE e.work_id = w.id) entry_count,
                 (SELECT max(e.liked) FROM entries e WHERE e.work_id = w.id) liked
-           FROM works w`)
-      .map((w) => [`${w.type}|${normaliseTitle(w.title)}`, { ...w, creators: json(w.creators, []) }]),
-  )
+           FROM works w`)) {
+    const key = `${w.type}|${titleKey(w.title)}`
+    if (!ownedByKey.has(key)) ownedByKey.set(key, [])
+    ownedByKey.get(key).push({ ...w, year: noteYear(w), creators: json(w.creators, []) })
+  }
 
   /*
    * A title on its own is not an identity. Joe Abercrombie wrote "The
@@ -898,9 +1102,25 @@ router.get('/works/:id/series', async (req, res) => {
       || x.split(/\s+/).pop() === y.split(/\s+/).pop()))
   }
 
+  /*
+   * The same choice ownedIndex makes, among the records by the right hand —
+   * the exact year, then a year either side, then an undated record, never
+   * one that simply differs — so the 1984 Dune cannot lend its cover and
+   * rating to the 2021 one in a series row, and a wrong-author record of the
+   * right year cannot hide the right author's. (This used to be a plain Map,
+   * whose get() ignores a second argument.)
+   */
+  const ownedPart = (p) => {
+    const rows = (ownedByKey.get(`${p.type}|${titleKey(p.title)}`) || []).filter((w) => sameHand(w, p))
+    const year = p.year ?? null
+    if (year == null) return rows[0] ?? null
+    const dated = rows.filter((w) => w.year != null && yearsAgree(w.year, year))
+      .sort((a, b) => nearYear(a.year, year) - nearYear(b.year, year))
+    return dated[0] ?? rows.find((w) => w.year == null) ?? null
+  }
+
   const resolved = parts.map((p) => {
-    const candidate = owned.get(`${p.type}|${normaliseTitle(p.title)}`, p.year ?? null)
-    const mine = candidate && sameHand(candidate, p) ? candidate : null
+    const mine = ownedPart(p)
     return {
       ...p,
       poster_url: mine?.poster_url || p.poster_url || null,
@@ -925,7 +1145,7 @@ router.get('/works/:id/series', async (req, res) => {
       const batch = needArt.slice(i, i + 4)
       await Promise.all(batch.map(async (p) => {
         const hit = (await ol.search(p.title, { limit: 3, type: 'book', author }).catch(() => []))
-          .find((h) => normaliseTitle(h.title) === normaliseTitle(p.title) && h.poster_url)
+          .find((h) => sameTitle(h.title, p.title) && h.poster_url)
         if (hit) {
           p.poster_url = hit.poster_url
           p.year = p.year ?? hit.year
@@ -1105,7 +1325,7 @@ router.get('/hot', async (req, res) => {
      */
     const seen = new Set()
     items = items.filter((item) => {
-      const key = normaliseTitle(item.title)
+      const key = titleKey(item.title)
       if (seen.has(key)) return false
       seen.add(key)
       return true
@@ -1115,7 +1335,7 @@ router.get('/hot', async (req, res) => {
   const owned = ownedIndex()
   const onList = new Set(
     all("SELECT ifnull(type,'') type, title FROM recs WHERE status = 'open'")
-      .map((r) => `${r.type}|${normaliseTitle(r.title)}`),
+      .map((r) => `${r.type}|${titleKey(r.title)}`),
   )
 
   const source = type === 'boardgame' ? 'BoardGameGeek, this week'
@@ -1206,7 +1426,7 @@ router.get('/hot', async (req, res) => {
     offset,
     hasMore: offset + limit < total,
     items: items.map((item) => {
-      const key = `${type}|${normaliseTitle(item.title)}`
+      const key = `${type}|${titleKey(item.title)}`
       const id = owned.get(key, item.year ?? null)
       return {
         type,
@@ -1277,7 +1497,8 @@ router.get('/preview', async (req, res) => {
   if (!title) return res.status(400).json({ error: 'A title is needed' })
 
   const creator = String(req.query.creator || '').trim()
-  const year = Number(req.query.year) || null
+  // The year given, or the one the title states, before anything is looked up.
+  const year = noteYear({ title, year: req.query.year })
   const seed = {
     type,
     title,
@@ -1286,7 +1507,12 @@ router.get('/preview', async (req, res) => {
     // appleAudiobook's search for "Author" found nobody and asked Apple for
     // the bare title — the confident wrong link its own docstring warns of.
     creators: creator
-      ? [{ role: (type === 'book' || type === 'audiobook') ? 'Author' : 'Director', name: creator }]
+      ? [{
+        role: (type === 'book' || type === 'audiobook') ? 'Author'
+          : type === 'boardgame' ? 'Designer'
+          : 'Director',
+        name: creator,
+      }]
       : [],
   }
 
@@ -1296,10 +1522,21 @@ router.get('/preview', async (req, res) => {
   } catch {
     found = null
   }
+  /*
+   * A provider's best guess is only taken if it is the release asked for:
+   * "Dune (1984)" must not become the 2021 film because that is the one the
+   * provider had, and then be logged, and its note closed, as that.
+   */
+  if (found && year && !yearsAgree(noteYear(found), year)) found = null
+  // One year for everything that follows — ownership, the note lookup and
+  // the response — so the sheet cannot show one release and act on another.
+  const resolvedYear = year ?? (found ? noteYear(found) : null)
 
   // Already yours? Then say so and point at it rather than showing a stranger.
   // The year decides it: four different films are called Resident Evil.
-  const mineId = ownedId(type, found?.title || title, found?.year ?? year)
+  // The year asked for, where known, over the provider's.
+  // Audiobooks are shelved as books, so that is where to look, as /recs does.
+  const mineId = ownedId(type === 'audiobook' ? 'book' : type, found?.title || title, resolvedYear)
   const mine = mineId ? { id: mineId } : null
 
   /*
@@ -1333,19 +1570,37 @@ router.get('/preview', async (req, res) => {
    * where being told matters: without this you could add the same film from
    * the chart, the suggestions and the search box and get three of it.
    */
-  const listTitle = normaliseTitle(found?.title || title)
-  const listYear = found?.year ?? year
+  // The same test as every other note lookup, so that two titles which
+  // normalise to nothing cannot pass for one another here either.
+  const listTitle = found?.title || title
+  const listYear = resolvedYear
+  // Both years, separately, as /recs does: a year's tolerance is not
+  // transitive, so a 2020 note on a 2021 work is not the 2019 one.
+  // And the same choice among several as /recs makes: the exact year, then
+  // a near one, then none, then the newest — the sheet's "take off the list"
+  // deletes whichever this returns.
+  const near = (y) => nearYear(y, listYear)
   const onList = all(
-    "SELECT id, title, year FROM recs WHERE ifnull(type, '') = ? AND status = 'open'",
+    `SELECT r.id, r.work_id, r.title, r.type, r.year, w.year AS work_year, w.title AS work_title, w.type AS work_type FROM recs r LEFT JOIN works w ON w.id = r.work_id
+      WHERE ifnull(r.type, '') = ? AND r.status = 'open'`,
     type,
-  ).find((r) => normaliseTitle(r.title) === listTitle
-    && (!listYear || !r.year || Math.abs(Number(r.year) - Number(listYear)) <= 1))
+  ).map((r) => ({ ...r, work_year: noteYear({ title: r.work_title, year: r.work_year }) }))
+    .filter((r) => sameTitle(r.title, listTitle) && yearsAgree(noteYear(r), listYear) && yearsAgree(r.work_year, listYear)
+      // And with its own linked work, as recFor insists: a note a year's
+      // correction or a reclassification has stranded on the wrong record
+      // is not on the list.
+      && (r.work_id == null || linkHolds({ type: r.work_type, title: r.work_title, year: r.work_year }, r)))
+    .sort((a, b) => near(noteYear(a) ?? a.work_year) - near(noteYear(b) ?? b.work_year) || b.id - a.id)[0]
 
   res.json({
     found: Boolean(found),
     work_id: mine?.id ?? null,
     on_list: Boolean(onList),
     list_id: onList?.id ?? null,
+    // The note as it is, not as the provider resolved the title: the sheet
+    // sends this back when it takes the note off, so the server can tell
+    // whether the id still means this note.
+    list_note: onList ? { title: onList.title, type: onList.type, year: onList.year ?? null } : null,
     watch: watch || null,
     /*
      * The shops, for the one medium you cannot stream from a library card and
@@ -1369,12 +1624,14 @@ router.get('/preview', async (req, res) => {
       year: x.year ?? null,
       poster_url: x.poster_url ?? null,
       creators: (x.creators || []).filter((c) => c.role !== 'Cast').slice(0, 1),
-      work_id: owned.get(`${type}|${normaliseTitle(x.title)}`, x.year ?? null),
+      work_id: owned.get(`${type}|${titleKey(x.title)}`, x.year ?? null),
     })),
     preview: {
       type,
       title: found?.title || title,
-      year: found?.year ?? year,
+      // The year asked for over the provider's, so what the sheet submits is
+      // the release /preview matched its note and ownership against.
+      year: resolvedYear,
       creators: (found?.creators || seed.creators).filter((c) => c.role !== 'Cast').slice(0, 4),
       cast: (found?.creators || []).filter((c) => c.role === 'Cast').slice(0, 6).map((c) => c.name),
       genres: (found?.genres || []).slice(0, 6),
@@ -1445,19 +1702,19 @@ router.get('/creator/profile', async (req, res) => {
     const entity = await wikidata.findEntity(name, 'book').catch(() => null)
     const listed = entity ? await wikidata.seriesByAuthor(entity.qid).catch(() => []) : []
     for (const w of listed) {
-      if (w.series) order.set(normaliseTitle(w.title), { series: w.series, ordinal: w.ordinal })
+      if (w.series) order.set(titleKey(w.title), { series: w.series, ordinal: w.ordinal })
     }
   } else {
     for (const w of works) {
       const collection = w.metadata?.collection
-      if (collection?.name) order.set(normaliseTitle(w.title), { series: collection.name, ordinal: null })
+      if (collection?.name) order.set(titleKey(w.title), { series: collection.name, ordinal: null })
     }
   }
 
   const owned = ownedIndex()
   const onList = new Set(
     all("SELECT ifnull(type,'') type, title FROM recs WHERE status = 'open'")
-      .map((r) => `${r.type}|${normaliseTitle(r.title)}`),
+      .map((r) => `${r.type}|${titleKey(r.title)}`),
   )
 
   /*
@@ -1479,7 +1736,7 @@ router.get('/creator/profile', async (req, res) => {
   const clean = []
   for (const w of works) {
     if (!w?.title) continue
-    const key = normaliseTitle(w.title)
+    const key = titleKey(w.title)
     if (seen.has(key)) continue
     if ((type === 'book' || type === 'audiobook') && bookNoise(w.title)) continue
     seen.add(key)
@@ -1577,8 +1834,7 @@ async function musicDiscography(name, type) {
 
   // Last resort: a plain search, filtered to things credited to them.
   const hits = await mb.searchAlbums(name, 30).catch(() => [])
-  const want = normaliseTitle(name)
-  return hits.filter((h) => (h.creators || []).some((c) => normaliseTitle(c.name) === want))
+  return hits.filter((h) => (h.creators || []).some((c) => sameTitle(c.name, name)))
 }
 
 /**
@@ -1701,7 +1957,7 @@ router.post('/works/:id/refresh', (req, res) => {
   const id = Number(req.params.id)
   const work = get('SELECT id FROM works WHERE id = ?', id)
   if (!work) return res.status(404).json({ error: 'Not found' })
-  queueEnrichment([id], { force: true })
+  queueEnrichment([id], { force: true, correct: true })
   res.json({ ok: true })
 })
 
@@ -1738,11 +1994,34 @@ router.delete('/works/:id', (req, res) => {
 
 /** POST /api/log — the quick-log action, from a library work or a provider hit. */
 router.post('/log', (req, res) => {
-  const { work_id, work, rating, consumed_on, review, notes, tags, status, is_repeat, liked, progress, season, format } = req.body
+  const { work_id, work, rating, consumed_on, review, notes, tags, status, is_repeat, liked, progress, season, format, rec_id, rec_seen } = req.body
+  if (rec_id !== undefined && !Number.isInteger(rec_id)) {
+    return res.status(400).json({ error: 'rec_id must be a whole number' })
+  }
+  // An id with nothing to check it against would close any note of that number.
+  if (rec_id !== undefined && !(typeof rec_seen?.title === 'string' && rec_seen.title.trim())) {
+    return res.status(400).json({ error: 'Say which note that is (rec_seen.title)' })
+  }
   let id = work_id
+  // The year the pick states, in its field or its title, decides which
+  // record it lands on and which note it answers.
+  const pickYear = work ? noteYear(work) : null
+  // Only if it is still the note the card showed: see lib/notes.js.
+  const own = rec_id === undefined ? null : openNoteAsSeen(rec_id, rec_seen)
   if (!id) {
     if (!work?.title || !work?.type) return res.status(400).json({ error: 'work.title and work.type are required' })
-    const { work: saved, created } = upsertWork(work)
+    /*
+     * A note already linked to a record is logged against that record, not
+     * against whatever its title resolves to now: an undated "Dune" note on
+     * the 1984 film must not put the entry on the 2021 one and leave the
+     * note open. Only while the record still fits the note and the pick
+     * (see linkedWorkFor), and through upsertWork by id, so the pick still
+     * fills what the record lacks — its year above all.
+     */
+    const linked = linkedWorkFor(own, work)
+    // The id is the validated link's or nothing: one sent in the body would
+    // otherwise pick any record at all, with no title, type or year check.
+    const { work: saved, created } = upsertWork({ ...work, year: pickYear, id: linked?.id ?? null })
     id = saved.id
     if (created || !saved.poster_url) queueEnrichment([saved.id])
   }
@@ -1764,13 +2043,33 @@ router.post('/log', (req, res) => {
       : (work?.type === 'audiobook' ? 'audiobook' : null),
   )
   // Logging something answers any outstanding recommendation for it.
-  const w = get('SELECT type, title FROM works WHERE id = ?', id)
-  if (w) {
-    for (const rec of all("SELECT id, title, type FROM recs WHERE status = 'open'")) {
-      if (rec.type === w.type && normaliseTitle(rec.title) === normaliseTitle(w.title)) {
-        run("UPDATE recs SET status = 'done', acted_at = datetime('now'), work_id = ? WHERE id = ?", id, rec.id)
-      }
-    }
+  // The same rule the work page uses to find its note: linked by id, or
+  // unlinked with a title and a year that agree. Not every note of that name.
+  const w = hydrate(get('SELECT * FROM works WHERE id = ?', id))
+  // The same reading the entry was given: no format on a book is a book read.
+  const logged = ['book', 'audiobook', 'both'].includes(format)
+    ? format
+    : work?.type === 'audiobook' ? 'audiobook' : w?.type === 'book' ? 'book' : null
+  /*
+   * Opened from a card on the list, the log answers that card's note and no
+   * other — two open notes for one title look alike to the matcher, which
+   * would tick off the newer. The card's note is used only if it is still
+   * open and still what the card showed (see lib/notes.js); the work's own
+   * title is not consulted, since a provider may have filled it out to
+   * "Blade Runner 2049" from a note that said "Blade Runner". Otherwise
+   * nothing is closed, since the one asked for is not there to close.
+   */
+  let note = null
+  if (rec_id !== undefined) {
+    // And about this release: a 1984 card must not be closed against 2021.
+    // And the pick against the note directly, since a year's tolerance is
+    // not transitive: a 2019 note on a 2020 work is not answered by 2021.
+    if (own && (own.work_id == null || own.work_id === id) && linkHolds(w, own) && yearsAgree(pickYear, noteYear(own))) note = own
+  } else {
+    note = w && recFor(w, { openOnly: true, format: logged, year: work_id ? null : pickYear })
+  }
+  if (note) {
+    run("UPDATE recs SET status = 'done', acted_at = datetime('now'), work_id = ? WHERE id = ?", id, note.id)
   }
   res.json({ ok: true, entry_id: Number(stmt.lastInsertRowid), work: workWithStats(id) })
 })
@@ -1858,7 +2157,7 @@ function rankRemote(remote, known, score) {
   const trailing = []
 
   remote.forEach((r, i) => {
-    if (!r || known.has(`${r.type}|${normaliseTitle(r.title)}`)) return
+    if (!r || known.has(`${r.type}|${titleKey(r.title)}`)) return
     const noise = (r.type === 'book' || r.type === 'audiobook') ? bookNoise(r.title) : null
     if (noise === 'derivative') return
     ;(noise ? trailing : clean).push({ r, i })
@@ -1911,15 +2210,18 @@ router.get('/search', async (req, res) => {
      * A title merely *containing* the query barely counts: "The Great Hunt
      * (The Wheel of Time Book 2)" contains it only because the publisher put
      * the series in brackets, and that is no reason to rank it above book one.
-     * Leave those to the provider's own ordering.
+     * Leave those to the provider's own ordering. And a query or title that
+     * normalises to nothing is compared exactly, since "" starts everything.
      */
-    let n = t === want ? 100 : t.startsWith(want) ? 70 : t.includes(want) ? 10 : 0
+    let n = (!t || !want)
+      ? (sameTitle(r.title, q) ? 100 : 0)
+      : t === want ? 100 : t.startsWith(want) ? 70 : t.includes(want) ? 10 : 0
 
     // Where the provider itself ranked it, worth up to 36.
     n += Math.max(0, 36 - index * 2.5)
 
     // A subtitle tacked onto an exact match is still an exact match.
-    if (!n && t.split(':')[0].trim() === want) n += 60
+    if (!n && t && want && t.split(':')[0].trim() === want) n += 60
 
     if (r.poster_url) n += 6
     if (r.year) n += 2
@@ -1929,7 +2231,7 @@ router.get('/search', async (req, res) => {
     return n
   }
 
-  const known = new Set(local.map((l) => `${l.type}|${normaliseTitle(l.title)}`))
+  const known = new Set(local.map((l) => `${l.type}|${titleKey(l.title)}`))
   res.json({
     local,
     remote: rankRemote(remote, known, score).slice(0, Math.min(60, Number(req.query.limit) || 14))

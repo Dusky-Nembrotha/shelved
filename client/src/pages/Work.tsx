@@ -15,16 +15,21 @@ import { CreatorSheet } from '../components/CreatorSheet'
 import { Seasons } from '../components/Seasons'
 import type { PreviewTarget } from '../components/Preview'
 import { useApp, useFetch } from '../lib/store'
-import { SECTION_META, fmtDate, fmtRuntime, relDate, statusLabel } from '../lib/format'
-import type { Entry, Work, WorkCard } from '../lib/types'
+import { SECTION_META, fmtDate, fmtRuntime, relDate, statusLabel, todayIso, localDay } from '../lib/format'
+import type { Entry, Work, WorkCard, WorkRec, MediaType } from '../lib/types'
 
 export function WorkPage() {
   const { id } = useParams()
   const navigate = useNavigate()
-  const { openLog, toast, refresh } = useApp()
-  const { data, loading, reload, setData } = useFetch<{ work: Work; related: WorkCard[] }>(id ? `/works/${id}` : null, [id])
+  const { openLog, toast, refresh, version } = useApp()
+  // version: logging from this page goes through the app-wide refresh, and
+  // the page must follow it or its entry count is stale — which matters once
+  // a sheet on it can delete "the entries you can see".
+  const { data, loading, reload, setData } = useFetch<{ work: Work; related: WorkCard[]; rec: WorkRec | null }>(id ? `/works/${id}` : null, [id, version])
   const [editing, setEditing] = useState<Entry | null>(null)
   const [confirmDelete, setConfirmDelete] = useState(false)
+  // The "put it back on the list" sheet.
+  const [wanting, setWanting] = useState(false)
   // The hero takes its colour from the artwork it is sitting behind.
   const [tint, setTint] = useState<{ base: string; accent: string } | null>(null)
   const [pickingArt, setPickingArt] = useState(false)
@@ -42,7 +47,10 @@ export function WorkPage() {
     return () => { live = false }
   }, [poster])
 
-  if (loading) {
+  // The skeleton is for the first load only. A refetch behind an open sheet
+  // must not replace the page, or the sheet unmounts and comes back with its
+  // defaults — which for a sheet that deletes things is the worst reset.
+  if (loading && !data) {
     return (
       <div className="page page--flush">
         <div className="skel" style={{ height: 320, borderRadius: 0 }} />
@@ -54,9 +62,14 @@ export function WorkPage() {
   }
   if (!data) return <div className="page"><p className="u-mut">Could not load that title.</p></div>
 
-  const { work, related } = data
+  const { work, related, rec } = data
   const relatedElsewhere = related.filter((w) => !inSeries.has(w.id))
   const meta = SECTION_META[work.type]
+  // The list a note lives on is the note's type: an audiobook note is filed
+  // under audiobooks even though its work is shelved as a book.
+  const noteMeta = SECTION_META[rec?.type ?? work.type] ?? meta
+  // /tracks only redirects to /music, dropping the tab; the list is Music's.
+  const listPath = noteMeta.path === '/tracks' ? SECTION_META.album.path : noteMeta.path
   const latest = work.entries[0]
   /*
    * How many distinct series were logged. An import writes a row per season,
@@ -73,7 +86,7 @@ export function WorkPage() {
   async function rate(entryId: number, rating: number | null) {
     try {
       const updated = await api.patch<Work>(`/entries/${entryId}`, { rating })
-      setData({ work: updated, related })
+      setData({ work: updated, related, rec })
       toast(rating == null ? 'Rating cleared' : `Rated ${rating}★`)
       void refresh()
     } catch (err) { toast((err as Error).message, 'error') }
@@ -93,6 +106,27 @@ export function WorkPage() {
       await api.post(`/works/${work.id}/refresh`)
       toast('Looking it up again — reload in a moment', 'info')
       setTimeout(reload, 4000)
+    } catch (err) { toast((err as Error).message, 'error') }
+  }
+
+  /*
+   * Back to wanting it. The sheet asks what to do with the evidence: a tick
+   * made by mistake leaves a log entry and, if the title was not in the
+   * library before, a record with nothing logged against it that would sit
+   * on the shelf as though it were.
+   */
+  async function want(dropEntries: boolean, dropWork: boolean, sawEntries: number, sawLists: number, seen: SeenWork) {
+    try {
+      await api.post(`/works/${work.id}/want`, {
+        drop_entries: dropEntries, drop_work: dropWork, expect_entries: sawEntries, expect_lists: sawLists,
+        // Which record the sheet showed, so a reused id cannot stand in for it.
+        expect_work: seen,
+      })
+      toast(`${work.title} is on your ${noteMeta.planned.toLowerCase().replace(/ /g, '-')} list`)
+      setWanting(false)
+      void refresh()
+      if (dropWork) navigate(`${listPath}?tab=planned`)
+      else reload()
     } catch (err) { toast((err as Error).message, 'error') }
   }
 
@@ -185,6 +219,20 @@ export function WorkPage() {
                 <button className="btn btn--primary" onClick={() => openLog({ kind: 'work', work })}>
                   <Icon name="plus" size={15} /> {work.entries.length ? `${meta.verb} again` : `${meta.verb} it`}
                 </button>
+                {/*
+                  * A note with no type is on no list, whatever its status, so
+                  * the link would point at a list it is not on; the button
+                  * puts it there instead.
+                  */}
+                {rec?.status === 'open' && rec.type ? (
+                  <Link to={`${listPath}?tab=planned`} className="pill pill--good" style={{ alignSelf: 'center' }}>
+                    On your {noteMeta.planned.toLowerCase().replace(/ /g, '-')} list
+                  </Link>
+                ) : (
+                  <button className="btn" onClick={() => setWanting(true)} title={`Put ${work.title} on your ${noteMeta.planned.toLowerCase().replace(/ /g, '-')} list`}>
+                    <Icon name="inbox" size={14} /> {rec ? `Back on the ${noteMeta.planned.toLowerCase().replace(/ /g, '-')} list` : noteMeta.planned}
+                  </button>
+                )}
 
                 {links.map((l) => (
                   <a key={l.label} className="btn btn--ghost" href={l.href} target="_blank" rel="noreferrer">
@@ -312,7 +360,7 @@ export function WorkPage() {
           type={work.type}
           releaseDate={work.release_date || (work.year ? `${work.year}-01-01` : null)}
           onClose={() => setEditing(null)}
-          onSaved={(updated) => { setData({ work: updated, related }); setEditing(null); void refresh() }}
+          onSaved={(updated) => { setData({ work: updated, related, rec }); setEditing(null); void refresh() }}
           onDelete={() => { void removeEntry(editing.id); setEditing(null) }}
         />
       )}
@@ -322,6 +370,15 @@ export function WorkPage() {
           workId={work.id}
           onClose={() => setPickingArt(false)}
           onChosen={() => reload()}
+        />
+      )}
+
+      {wanting && (
+        <WantAgain
+          work={work}
+          rec={rec}
+          onClose={() => setWanting(false)}
+          onConfirm={want}
         />
       )}
 
@@ -345,6 +402,109 @@ export function WorkPage() {
         </Modal>
       )}
     </div>
+  )
+}
+
+/** "I did not mean to tick that" — and what to do with the tick. */
+type SeenWork = { title: string; type: MediaType; year: number | null }
+
+function WantAgain({ work, rec, onClose, onConfirm }: {
+  work: Work
+  rec: WorkRec | null
+  onClose: () => void
+  onConfirm: (dropEntries: boolean, dropWork: boolean, sawEntries: number, sawLists: number, seen: SeenWork) => Promise<void>
+}) {
+  // The record as the sheet found it: the server is told, and refuses if
+  // the id has come to mean something else.
+  const [seen] = useState<SeenWork>({ title: work.title, type: work.type, year: work.year ?? null })
+  const meta = SECTION_META[rec?.type ?? work.type] ?? SECTION_META[work.type]
+  const shelf = SECTION_META[work.type]
+  /*
+   * The entries and lists this sheet was opened with, and the counts it
+   * sends. If either grows underneath it — something logged or listed
+   * elsewhere, then a refetch — the tick that meant "remove the one entry"
+   * must not quietly come to mean two, or take it off a list it was not on,
+   * so the sheet stops and asks to be opened again.
+   */
+  const [opened] = useState(work.entries)
+  const n = opened.length
+  // Deleting the record takes it off every list it was put on, which is not
+  // something to do by default, or quietly.
+  const [listed] = useState(work.lists)
+  const changed = work.entries.length !== n
+    || work.lists.length !== listed.length
+    || work.lists.some((l) => !listed.some((o) => o.id === l.id))
+  /*
+   * One entry made today reads as the slip of a thumb and is offered for
+   * removal by default; a history of five is a history, and is kept unless
+   * you say otherwise.
+   */
+  const slip = n === 1 && localDay(opened[0].created_at) === todayIso()
+  const [dropEntries, setDropEntries] = useState(slip)
+  // A record with nothing logged against it is a stranger on the shelf.
+  const [dropWork, setDropWork] = useState((n === 0 || slip) && listed.length === 0)
+  const [busy, setBusy] = useState(false)
+  const goneAfter = n === 0 || dropEntries
+  const list = meta.planned.toLowerCase().replace(/ /g, '-')
+
+  return (
+    <Modal
+      title={rec ? `Back on the ${list} list` : `Add to your ${list} list`}
+      onClose={onClose}
+      footer={
+        <>
+          <button className="btn btn--ghost" onClick={onClose}>Cancel</button>
+          <button
+            className="btn btn--primary"
+            disabled={busy || changed}
+            onClick={async () => { setBusy(true); try { await onConfirm(dropEntries, goneAfter && dropWork, n, listed.length, seen) } finally { setBusy(false) } }}
+          >
+            {busy ? 'Moving…' : `${meta.planned}`}
+          </button>
+        </>
+      }
+    >
+      <div className="sheet__body">
+        {changed && (
+          <p className="u-sm" style={{ margin: 0, color: 'var(--warn, inherit)' }}>
+            The log for {work.title} has changed since this opened — close it and open it again.
+          </p>
+        )}
+        <p className="u-sm u-dim" style={{ margin: 0 }}>
+          {rec?.status === 'done'
+            ? `${work.title} was ticked off your ${list} list${rec.acted_at ? ` on ${fmtDate(localDay(rec.acted_at))}` : ''}. It goes back with its original date.`
+            : rec?.status === 'dismissed'
+              ? `You once turned ${work.title} down. It goes back on the ${list} list.`
+              : `${work.title} goes on your ${list} list.`}
+        </p>
+        {n > 0 && (
+          <label className="u-row" style={{ gap: 10, alignItems: 'flex-start', cursor: 'pointer' }}>
+            <input type="checkbox" checked={dropEntries} onChange={(e) => setDropEntries(e.target.checked)} style={{ marginTop: 3 }} />
+            <span className="u-col" style={{ gap: 2 }}>
+              <span className="u-sm">Remove the log entr{n === 1 ? 'y' : 'ies'}{slip ? ' — it was a slip' : ''}</span>
+              <span className="u-xs u-mut">
+                {n === 1
+                  ? `One entry, ${opened[0].consumed_on ? fmtDate(opened[0].consumed_on) : 'undated'}${opened[0].rating != null ? `, rated ${opened[0].rating}★` : ''}.`
+                  : `${n} entries. Keep them if you have really ${meta.verb.toLowerCase()} it and want to log it again.`}
+              </span>
+            </span>
+          </label>
+        )}
+        {goneAfter && (
+          <label className="u-row" style={{ gap: 10, alignItems: 'flex-start', cursor: 'pointer' }}>
+            <input type="checkbox" checked={dropWork} onChange={(e) => setDropWork(e.target.checked)} style={{ marginTop: 3 }} />
+            <span className="u-col" style={{ gap: 2 }}>
+              <span className="u-sm">Take it off the {shelf.label === 'TV' ? 'TV' : shelf.label.toLowerCase()} shelf too</span>
+              <span className="u-xs u-mut">
+                {listed.length
+                  ? `This also takes it off ${listed.map((l) => l.name).join(', ')} — ${listed.length === 1 ? 'the list points' : 'those lists point'} at the record.`
+                  : 'Otherwise it stays on the shelf with nothing logged against it. The note keeps its cover.'}
+              </span>
+            </span>
+          </label>
+        )}
+      </div>
+    </Modal>
   )
 }
 

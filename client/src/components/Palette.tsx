@@ -56,8 +56,15 @@ export function Palette() {
     if (!paletteOpen) return
     setQ(''); setLocal([]); setRemote([]); setActive(0)
     setScope(here ?? 'all')
+    setField('any')
     setTimeout(() => inputRef.current?.focus(), 30)
   }, [paletteOpen, here])
+
+  // The artist/title narrowing is Music's; it must not follow you, unseen,
+  // into a scope that has no control for it.
+  useEffect(() => {
+    if (!['album', 'track', 'podcast'].includes(scope)) setField('any')
+  }, [scope])
 
   useEffect(() => {
     if (!paletteOpen) return

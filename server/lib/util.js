@@ -130,8 +130,18 @@ export function uniqueBy(items, keyFn) {
   return out
 }
 
+/*
+ * Today's date where the machine is, not at Greenwich. toISOString() is UTC,
+ * which in British Summer Time is an hour behind — so a film finished at
+ * half past midnight was being logged against yesterday.
+ */
 export function today() {
-  return new Date().toISOString().slice(0, 10)
+  return localDate(new Date())
+}
+
+export function localDate(d) {
+  const pad = (n) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
 }
 
 /* ------------------------------------------------------------------ genres */
@@ -243,4 +253,62 @@ export function plainText(value) {
     .trim()
 
   return text || null
+}
+
+/*
+ * The year a note carries, where it has one: the year field, or failing
+ * that a year written into the title — "Dune (1984)" — which normalising
+ * strips and which would otherwise let the note pass for any Dune at all.
+ */
+export function noteYear(r) {
+  // A number, whatever arrived: "2021" from a query string is 2021.
+  if (r?.year != null && r.year !== '' && Number(r.year)) return Number(r.year)
+  const m = /\((19|20)\d{2}\)\s*$/.exec(String(r?.title ?? ''))
+  return m ? Number(m[0].slice(1, 5)) : null
+}
+
+/* Exact year 0, a year off (or unknown target) 1, no year 2: the ranking every note lookup uses. */
+export function nearYear(y, want) {
+  if (y == null || y === '') return 2
+  if (want == null || want === '') return 1
+  return Number(y) === Number(want) ? 0 : 1
+}
+
+/**
+ * Whether two years could be the same release.
+ *
+ * Both known and within a year of each other: yes. One unknown: yes, because
+ * a bare title is what someone types when noting a recommendation, and a work
+ * without a year predates the field. Both known and apart: no — the 2021
+ * Dune is not the 1984 one, and nothing else about the two tells them apart.
+ */
+export function yearsAgree(a, b) {
+  const x = a ? Number(a) : null
+  const y = b ? Number(b) : null
+  if (!x || !y) return true
+  return Math.abs(x - y) <= 1
+}
+
+/*
+ * A title as a map key: the normalised form, or, where that is nothing, the
+ * exact title marked so it cannot collide with a real normalised one. The
+ * lookup-table counterpart of sameTitle.
+ */
+export function titleKey(title) {
+  const norm = normaliseTitle(title)
+  return norm || `=${String(title ?? '').trim().toLowerCase()}`
+}
+
+/*
+ * Two titles that are the same title. Normalised, so that "Mr. Brightside"
+ * and "Mr Brightside" agree — unless normalising leaves nothing, as it does
+ * for "雪", "∞" or "(-_-)", in which case every such title would agree with
+ * every other, and the exact title is compared instead. The same rule as
+ * works.js takes for the library.
+ */
+export function sameTitle(a, b) {
+  const x = normaliseTitle(a)
+  const y = normaliseTitle(b)
+  if (x && y) return x === y
+  return String(a ?? '').trim().toLowerCase() === String(b ?? '').trim().toLowerCase()
 }

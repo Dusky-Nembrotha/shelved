@@ -122,3 +122,27 @@ export function greeting() {
   if (h < 18) return 'Good afternoon'
   return 'Good evening'
 }
+
+/*
+ * Today, where you are. toISOString() is UTC, which in British Summer Time is
+ * an hour behind: a film finished at half past midnight was dated yesterday.
+ */
+export function todayIso() {
+  const d = new Date()
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+}
+
+/**
+ * The local calendar day of a timestamp the server wrote in UTC — SQLite's
+ * datetime('now') and an ISO string with a Z alike. Comparing the first ten
+ * characters with todayIso() is wrong for the hour after midnight in summer.
+ */
+export function localDay(stamp: string | null | undefined) {
+  if (!stamp) return null
+  const iso = /[zZ]|[+-]\d\d:\d\d$/.test(stamp) ? stamp : stamp.replace(' ', 'T') + 'Z'
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return stamp.slice(0, 10)
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+}

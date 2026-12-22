@@ -63,9 +63,24 @@ router.post('/auth/logout', (req, res) => {
 
 /** Changing the password signs out every other device. */
 router.post('/auth/password', (req, res) => {
-  if (isConfigured() && !verifyPassword(req.body?.current)) {
+  /*
+   * Signed in, with the current password, under the same guess limit as
+   * login. This router sits in front of requireAuth so that login itself can
+   * be reached, which left this route open too: an unthrottled second place
+   * to try passwords, and with none set yet a way round the private-network
+   * rule that first-run setup enforces.
+   */
+  if (!isConfigured()) return res.status(409).json({ error: 'No password has been set yet — use setup' })
+  if (!hasValidSession(req)) return res.status(401).json({ error: 'Not signed in', unauthenticated: true })
+  const ip = req.ip || req.socket?.remoteAddress || 'unknown'
+  if (tooManyAttempts(ip)) {
+    return res.status(429).json({ error: 'Too many attempts — wait a quarter of an hour and try again' })
+  }
+  if (!verifyPassword(req.body?.current)) {
+    noteFailure(ip)
     return res.status(401).json({ error: 'Your current password is not right' })
   }
+  clearAttempts(ip)
   try {
     setPassword(req.body?.password)
     issueSession(res, req)

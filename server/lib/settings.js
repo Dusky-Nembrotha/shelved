@@ -46,7 +46,8 @@ export function setting(key) {
 
 export function saveSettings(patch) {
   for (const [key, value] of Object.entries(patch)) {
-    if (!(key in DEFAULTS)) continue
+    // Own keys only: 'constructor' is "in" every object.
+    if (!Object.hasOwn(DEFAULTS, key)) continue
     run(
       'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
       key,
@@ -58,7 +59,14 @@ export function saveSettings(patch) {
 
 /** Keys are secrets: never ship them to the browser, just say whether they exist. */
 export function publicSettings() {
-  const s = getSettings()
+  /*
+   * Only the keys this file knows about. The table also holds the password
+   * hash, its salt and the session-signing secret, and spreading every row
+   * was handing all three to the browser on every bootstrap.
+   */
+  const s = {}
+  const stored = getSettings()
+  for (const key of Object.keys(DEFAULTS)) s[key] = stored[key]
   return {
     ...s,
     tmdb_api_key: s.tmdb_api_key ? '••••••••' + s.tmdb_api_key.slice(-4) : '',

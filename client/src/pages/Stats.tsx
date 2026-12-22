@@ -5,7 +5,7 @@ import { BarChart, ChartFrame, HBarChart, Heatmap, LineChart, StatTile } from '.
 import { Empty } from '../components/Modal'
 import { useFetch } from '../lib/store'
 import { qs } from '../lib/api'
-import { SECTION_META, TYPE_ORDER, fmtMonth, fmtNumber } from '../lib/format'
+import { SECTION_META, TYPE_ORDER, fmtMonth, fmtNumber, todayIso as localToday } from '../lib/format'
 import type { MediaType } from '../lib/types'
 
 /*
@@ -37,7 +37,7 @@ export function StatsPage() {
   const months = (data.byMonth ?? []).slice(-30)
   const heatDays: Record<string, number> = {}
   for (const row of data.heatmap ?? []) heatDays[row.day] = row.c
-  const todayIso = new Date().toISOString().slice(0, 10)
+  const todayIso = localToday()
   // The server ends the window at your latest entry when that is in the past.
   const heatEnd = data.heatmapEnd && data.heatmapEnd < todayIso ? data.heatmapEnd : undefined
 

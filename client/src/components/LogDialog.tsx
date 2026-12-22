@@ -9,10 +9,8 @@ import { artworkUrl } from '../lib/img'
 import { PosterArt } from './Poster'
 import { api, qs } from '../lib/api'
 import { useApp } from '../lib/store'
-import { SECTION_META, TYPE_ORDER, creatorLine, fmtDate } from '../lib/format'
+import { SECTION_META, TYPE_ORDER, creatorLine, fmtDate, todayIso } from '../lib/format'
 import type { MediaType, ProviderHit } from '../lib/types'
-
-const todayIso = () => new Date().toISOString().slice(0, 10)
 
 type Mode = 'log' | 'want'
 
@@ -75,7 +73,11 @@ export function LogDialog() {
     if (!logTarget) return
     setMode(logTarget.kind === 'blank' && logTarget.mode === 'want' ? 'want' : 'log')
     setRating(null); setDate(todayIso()); setNoDate(false); setStatus('completed')
-    setReview(''); setRepeat(false); setLiked(false); setProgress(''); setFormat('book')
+    setReview(''); setRepeat(false); setLiked(false); setProgress('')
+    // From the target itself, not left to the effect below: opened on a second
+    // audiobook in a row the effective type does not change, so that effect
+    // would not run, and the reset here would stand.
+    setFormat((logTarget.kind === 'hit' ? logTarget.hit.type : logTarget.kind === 'blank' ? logTarget.type : null) === 'audiobook' ? 'audiobook' : 'book')
     setRecommender(''); setNote(''); setSourceUrl(''); setPriority(1)
     setHits([]); setHitsFor(''); setByHand(false); setCover(null); setPickingArt(false)
     // Clear the box only when there is nothing in it worth keeping: the focus
@@ -182,8 +184,6 @@ export function LogDialog() {
     return null
   }, [target])
 
-  if (!logTarget) return null
-
   const effectiveType: MediaType = target?.type ?? manualType
   const meta = SECTION_META[effectiveType]
 
@@ -191,10 +191,17 @@ export function LogDialog() {
    * Opened on an audiobook, the format starts as audiobook — it can still be
    * changed to "both" for something read and listened to, but the common case
    * should not need a second click to be right.
+   *
+   * Above the early return, not below it: a hook that only runs once the
+   * dialog is open changes the hook count between renders, which React
+   * refuses with "rendered more hooks than during the previous render".
    */
   useEffect(() => {
     setFormat(effectiveType === 'audiobook' ? 'audiobook' : 'book')
   }, [effectiveType])
+
+  if (!logTarget) return null
+
   const canSubmit = Boolean(target)
 
   function workPayload() {

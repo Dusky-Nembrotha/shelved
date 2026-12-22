@@ -186,6 +186,8 @@ router.get('/connections/:id/callback', async (req, res) => {
   const connector = getConnector(req.params.id)
   const code = req.query.code
   const error = req.query.error
+  // Everything on this page came from the query string or the provider.
+  const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
   const page = (title, body) => `<!doctype html><meta charset="utf-8">
     <title>${title}</title>
     <body style="margin:0;font:15px/1.6 system-ui,sans-serif;background:#0a0812;color:#f3f1f9;display:grid;place-items:center;height:100vh">
@@ -193,7 +195,7 @@ router.get('/connections/:id/callback', async (req, res) => {
       <h1 style="font-size:1.3rem;margin:0 0 .6rem">${title}</h1>${body}
     </div></body>`
 
-  if (error) return res.status(400).send(page('Not connected', `<p>${String(error)}</p><p>Close this and try again.</p>`))
+  if (error) return res.status(400).send(page('Not connected', `<p>${esc(error)}</p><p>Close this and try again.</p>`))
   if (!connector?.exchange || !code) return res.status(400).send(page('Nothing to do', '<p>No authorisation code arrived.</p>'))
 
   const conn = loadConnection(connector.id)
@@ -202,10 +204,10 @@ router.get('/connections/:id/callback', async (req, res) => {
     let account = null
     try { account = await connector.account({ config: conn.config, tokens: result.tokens }) } catch { /* optional */ }
     saveConnection(connector.id, { status: 'connected', tokens: result.tokens, pending: {}, account, message: null })
-    res.send(page(`${connector.label} connected`, `<p>Signed in as <strong>${account || 'your account'}</strong>.</p><p>You can close this tab and go back to Shelved.</p>`))
+    res.send(page(`${esc(connector.label)} connected`, `<p>Signed in as <strong>${esc(account || 'your account')}</strong>.</p><p>You can close this tab and go back to Shelved.</p>`))
   } catch (err) {
     saveConnection(connector.id, { status: 'error', message: err.message })
-    res.status(400).send(page('Could not finish', `<p>${err.message}</p>`))
+    res.status(400).send(page('Could not finish', `<p>${esc(err.message)}</p>`))
   }
 })
 

@@ -11,7 +11,7 @@ import * as gbooks from './googlebooks.js'
 import * as imdbdata from './imdbdata.js'
 import * as boardgame from './boardgame.js'
 import * as steam from './steam.js'
-import { normaliseTitle, uniqueBy } from '../lib/util.js'
+import { normaliseTitle, uniqueBy, sameTitle } from '../lib/util.js'
 
 export { tmdb, itunes, ol, mb, tvmaze, wiki, wikidata, omdb, gbooks, imdbdata, boardgame, steam }
 
@@ -225,8 +225,11 @@ export async function searchProviders(type, term, limit = 12, { field } = {}) {
    */
   if (field === 'title') {
     const want = normaliseTitle(term)
-    const matching = list.filter((h) => normaliseTitle(h.title).includes(want))
-    if (matching.length) list = matching
+    // A term that normalises to nothing is "in" every title; compare exactly.
+    const matching = list.filter((h) => (want ? normaliseTitle(h.title).includes(want) : sameTitle(h.title, term)))
+    // A looser term keeps the unfiltered list when nothing contains it; an
+    // exact one does not, since "nothing matches" is the honest answer.
+    if (matching.length || !want) list = matching
   }
 
   if (type === 'book' || type === 'audiobook') {
@@ -268,11 +271,12 @@ export async function resolveScreenType(title, year, { showCandidate = null } = 
   if (!title) return null
   const want = normaliseTitle(title)
 
-  const rank = (hits, target = want) => {
+  const rank = (hits, target = want, raw = title) => {
     let best = 0
     for (const h of hits || []) {
       const t = normaliseTitle(h.title)
-      let n = t === target ? 3 : t.startsWith(target) ? 1 : 0
+      // Empty on either side: only the exact title is a match, and nothing is a prefix.
+      let n = (!t || !target) ? (sameTitle(h.title, raw) ? 3 : 0) : t === target ? 3 : t.startsWith(target) ? 1 : 0
       if (!n) continue
       // A year that matches is corroboration; one that clashes is a caution.
       if (n === 3 && year && h.year) n += Math.abs(h.year - year) <= 1 ? 1 : -0.5
@@ -299,7 +303,7 @@ export async function resolveScreenType(title, year, { showCandidate = null } = 
    */
   if (showCandidate && filmScore < 3) {
     const want2 = normaliseTitle(showCandidate)
-    if (rank(candidateShows, want2) >= 3) return { type: 'tv', title: showCandidate }
+    if (rank(candidateShows, want2, showCandidate) >= 3) return { type: 'tv', title: showCandidate }
   }
   return null
 }
@@ -387,6 +391,17 @@ export async function enrich(seed) {
     return chooseBest(await itunes.search(type, term, 8), seed)
   }
 
+  /*
+   * Board games, which had no branch here at all — so every lookup for one
+   * fell past the end of this function and returned null. Searching found
+   * them, adding them worked, and then the preview sheet for one on the to
+   * play list had no cover, no synopsis and no designer, because nothing had
+   * ever asked. The same provider search the find page uses answers it.
+   */
+  if (type === 'boardgame') {
+    return chooseBest(await boardgame.search(seed.title, 8), seed)
+  }
+
   if (type === 'game') {
     const best = chooseBest(await wiki.search('game', seed.title, 6), seed)
     return best ? await wiki.enrichFromWikidata(best) : null
@@ -430,7 +445,15 @@ export function chooseBest(candidates, seed) {
   for (const c of candidates) {
     let score = 0
     const t = normaliseTitle(c.title)
-    if (t === wantTitle) score += 10
+    /*
+     * A title that normalises to nothing — "雪", "∞" — is a prefix of
+     * everything and equal to every other such title, so for those only the
+     * exact title counts, and the looser comparisons are not tried.
+     */
+    if (!t || !wantTitle) {
+      if (sameTitle(c.title, seed.title)) score += 10
+      else continue
+    } else if (t === wantTitle) score += 10
     else if (t.startsWith(wantTitle) || wantTitle.startsWith(t)) score += 6
     else if (t.includes(wantTitle) || wantTitle.includes(t)) score += 3
     else continue   // different title: no amount of author or year agreement saves it

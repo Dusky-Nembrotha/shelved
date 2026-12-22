@@ -26,6 +26,9 @@ export const api = {
   put: <T>(path: string, body: unknown) =>
     request<T>(path, { method: 'PUT', body: JSON.stringify(body) }),
   del: <T>(path: string) => request<T>(path, { method: 'DELETE' }),
+  /** Delete only if it is still what was seen; the server answers 409 otherwise. */
+  delIf: <T>(path: string, expect: Record<string, string>) =>
+    request<T>(`${path}?${new URLSearchParams(expect).toString()}`, { method: 'DELETE' }),
   /*
    * Uploads go through XMLHttpRequest rather than fetch, which cannot report
    * how far a request body has got. A ten-megabyte export over a tunnel takes

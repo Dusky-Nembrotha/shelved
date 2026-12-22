@@ -601,7 +601,7 @@ function SectionTabs({ type, tab, setTab }: {
   setTab: (t: Tab) => void
 }) {
   const meta = SECTION_META[type]
-  const { data } = useFetch<{ recs: Rec[] }>(`/recs?status=open&type=${type}`, [type])
+  const { data } = useFetch<{ recs: Rec[] }>(`/recs?status=open&type=${type === 'album' ? 'album,track' : type}`, [type])
   const waiting = data?.recs?.length ?? 0
 
   /*
@@ -644,7 +644,7 @@ function SectionTabs({ type, tab, setTab }: {
 function PlannedList({ type }: { type: MediaType }) {
   const meta = SECTION_META[type]
   const { toast, refresh, openLog } = useApp()
-  const { data, loading, reload } = useFetch<{ recs: Rec[] }>(`/recs?status=open&type=${type}`, [type])
+  const { data, loading, reload } = useFetch<{ recs: Rec[] }>(`/recs?status=open&type=${type === 'album' ? 'album,track' : type}`, [type])
   // Nothing on this list was openable, so the only way to remember what a
   // title was before ticking it off was to go and search for it.
   const [preview, setPreview] = useState<PreviewTarget | null>(null)
@@ -658,6 +658,7 @@ function PlannedList({ type }: { type: MediaType }) {
         await api.post('/recommendations/log', {
           pick: { type: rec.type || type, title: rec.title, year: rec.year, creators: rec.creators, poster_url: rec.poster_url },
           rec_id: rec.id,
+          rec_seen: { title: rec.title, type: rec.type || type, year: rec.year ?? null },
         })
         toast(`Logged ${rec.title}`)
       } else if (what === 'dismiss') {
@@ -728,8 +729,15 @@ function PlannedList({ type }: { type: MediaType }) {
               onClick={() => setPreview({
                 type: rec.type || type,
                 title: rec.title,
-                year: rec.year,
+                // The note's year, or its linked work's: the sheet must not
+                // ask the provider about "Dune" with no year and get 2021 for
+                // a note that is linked to the 1984 film.
+                year: rec.year ?? rec.work_year ?? null,
                 creator: rec.creators?.[0]?.name ?? null,
+                recId: rec.id,
+                // The note's own year, for saying which note this is: the
+                // lookup year above may be its linked work's, a year off.
+                recYear: rec.year,
               })}
               title={`What is ${rec.title}?`}
             >

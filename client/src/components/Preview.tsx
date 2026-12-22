@@ -18,6 +18,14 @@ export interface PreviewTarget {
   consumedOn?: string | null
   /** Why the engine put this in front of you, when it came from Suggestions. */
   reasons?: string[]
+  /**
+   * The note this was opened from, when it was opened from one. Two notes
+   * for the same title — Alice's and Bob's — look alike to a title search,
+   * and "take off the list" must take off the card that was pressed.
+   */
+  recId?: number | null
+  /** The note's own year as stored, where `year` is the lookup year (which may be its linked work's). */
+  recYear?: number | null
 }
 
 interface Provider { name: string; logo?: string | null }
@@ -63,13 +71,15 @@ export function Preview({ target, onClose, onLogged, onRemoved }: {
   // Following "more like this" from inside the sheet, without losing your place.
   const [also, setAlso] = useState<PreviewTarget | null>(null)
 
-  const { data, loading } = useFetch<{
+  const { data, loading, error } = useFetch<{
     found: boolean
     work_id: number | null
     /** Already on the to-watch list, so adding it again would duplicate it. */
     on_list: boolean
     /** Which note it is, so the sheet can take it off again. */
     list_id: number | null
+    /** That note's own title, type and year, to send back when taking it off. */
+    list_note: { title: string; type: MediaType | null; year: number | null } | null
     preview: PreviewBody
     watch: { stream?: Provider[]; rent?: Provider[]; buy?: Provider[]; free?: Provider[]; link?: string } | null
     /** Shops that sell the audiobook, in the region you have set. */
@@ -93,10 +103,27 @@ export function Preview({ target, onClose, onLogged, onRemoved }: {
    * only be removed from the list page, if you worked out that the cross
    * meant that.
    */
+  // The card's own note first; the server's best match only for a preview
+  // opened from search or a suggestion, which has no note of its own.
+  const listId = target.recId ?? data?.list_id ?? null
+  const onList = listId != null && (target.recId != null || Boolean(data?.on_list))
+
   async function removeFromList() {
+    if (listId == null) return
     setBusy(true)
     try {
-      await api.del(`/recs/${data?.list_id}`)
+      // A card can sit open while its note is dismissed from another tab:
+      // the server refuses to delete what is no longer the open note shown.
+      // From the card when opened from one, else the note the server matched.
+      const seen = target.recId != null
+        ? { title: target.title, type: target.type as string | null, year: target.recYear ?? null }
+        : data?.list_note ?? null
+      await api.delIf(`/recs/${listId}`, {
+        expect_status: 'open',
+        ...(seen?.title ? { expect_title: seen.title } : {}),
+        ...(seen?.type ? { expect_type: seen.type } : {}),
+        ...(seen?.year ? { expect_year: String(seen.year) } : {}),
+      })
       toast(`${p?.title ?? target.title} taken off your ${meta.planned.toLowerCase()} list`)
       void refresh()
       if (onRemoved) onRemoved()
@@ -156,6 +183,13 @@ export function Preview({ target, onClose, onLogged, onRemoved }: {
           // Same rule as the log dialog: the shelf an audiobook lands on is
           // decided by this field and nothing else.
           format: target.type === 'audiobook' ? 'audiobook' : (target.type === 'book' ? 'book' : null),
+          // The card's own note when opened from one, else the note this
+          // sheet matched and showed — the same note "take off the list"
+          // would act on, so that the two buttons never mean different notes.
+          rec_id: target.recId ?? data?.list_id ?? undefined,
+          rec_seen: target.recId != null
+            ? { title: target.title, type: target.type, year: target.recYear ?? null }
+            : data?.list_note ?? undefined,
         })
         if (onLogged) {
           onLogged({
@@ -219,7 +253,13 @@ export function Preview({ target, onClose, onLogged, onRemoved }: {
         ) : (
           <>
             <button className="btn btn--ghost" onClick={onClose}>Close</button>
-            {data?.on_list ? (
+            {/*
+              * Nothing but Close when the lookup never arrived. Away from the
+              * LAN and off Tailscale the app still opens — the bundle is in
+              * the service worker's cache — so this sheet used to appear
+              * blank, with buttons that posted into the void.
+              */}
+            {error ? null : onList ? (
               <button
                 className="btn"
                 disabled={busy || loading}
@@ -233,16 +273,24 @@ export function Preview({ target, onClose, onLogged, onRemoved }: {
                 {meta.planned}
               </button>
             )}
-            <button className="btn btn--primary" disabled={busy || loading} onClick={() => add('done')}>
-              <Icon name="check" size={14} /> {meta.verb}
-              {target.consumedOn ? ` · ${fmtDate(target.consumedOn)}` : ''}
-            </button>
+            {!error && (
+              <button className="btn btn--primary" disabled={busy || loading} onClick={() => add('done')}>
+                <Icon name="check" size={14} /> {meta.verb}
+                {target.consumedOn ? ` · ${fmtDate(target.consumedOn)}` : ''}
+              </button>
+            )}
           </>
         )
       }
     >
       <div className="sheet__body">
-        {loading ? (
+        {error ? (
+          <p className="u-sm u-mut" style={{ margin: 0 }}>
+            Could not reach Shelved to look {target.title} up — you are probably
+            off the network it lives on. Everything here still works once you
+            are back on the LAN or Tailscale.
+          </p>
+        ) : loading ? (
           <div className="u-row" style={{ gap: 14 }}>
             <div className="skel" style={{ width: 96, height: 140, flex: '0 0 auto' }} />
             <div className="u-col u-grow" style={{ gap: 8 }}>
@@ -261,7 +309,7 @@ export function Preview({ target, onClose, onLogged, onRemoved }: {
                 <span className="u-row u-wrap" style={{ gap: 8 }}>
                   <span className="pill" style={{ color: meta.hue }}>{meta.singular}</span>
                   {data?.work_id && <span className="pill pill--good">Already yours</span>}
-                  {!data?.work_id && data?.on_list && (
+                  {!data?.work_id && onList && (
                     <span className="pill pill--good">On your {meta.planned.toLowerCase()} list</span>
                   )}
                 </span>

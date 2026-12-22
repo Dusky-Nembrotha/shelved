@@ -4,7 +4,7 @@ import { Empty } from '../components/Modal'
 import { PosterArt } from '../components/Poster'
 import { api } from '../lib/api'
 import { useApp, useFetch } from '../lib/store'
-import { SECTION_META, creatorLine, fmtDate, relDate } from '../lib/format'
+import { SECTION_META, creatorLine, fmtDate, localDay, relDate } from '../lib/format'
 import type { MediaType, Rec } from '../lib/types'
 
 /** The "someone told me to watch this" inbox. */
@@ -50,6 +50,7 @@ export function InboxPage() {
       await api.post('/recommendations/log', {
         pick: { type: rec.type || 'film', title: rec.title, year: rec.year, creators: rec.creators, poster_url: rec.poster_url },
         rec_id: rec.id,
+        rec_seen: { title: rec.title, type: rec.type ?? null, year: rec.year ?? null },
       })
       toast(`Logged ${rec.title}`)
       reload()
@@ -59,7 +60,14 @@ export function InboxPage() {
 
   async function remove(rec: Rec) {
     try {
-      await api.del(`/recs/${rec.id}`)
+      // Only if it is still the note this card shows: ids are reused.
+      // A legacy note with no title sends none: an empty expectation is refused.
+      await api.delIf(`/recs/${rec.id}`, {
+        expect_status: rec.status,
+        ...(rec.title.trim() ? { expect_title: rec.title } : {}),
+        ...(rec.type ? { expect_type: rec.type } : {}),
+        ...(rec.year ? { expect_year: String(rec.year) } : {}),
+      })
       reload()
       void refresh()
     } catch (err) { toast((err as Error).message, 'error') }
@@ -126,7 +134,7 @@ export function InboxPage() {
                 )}
                 {rec.status !== 'open' && (
                   <span className="u-xs u-mut">
-                    {rec.status === 'done' ? 'Consumed' : 'Dismissed'}{rec.acted_at ? ` ${fmtDate(rec.acted_at.slice(0, 10))}` : ''}
+                    {rec.status === 'done' ? 'Consumed' : 'Dismissed'}{rec.acted_at ? ` ${fmtDate(localDay(rec.acted_at))}` : ''}
                   </span>
                 )}
               </div>

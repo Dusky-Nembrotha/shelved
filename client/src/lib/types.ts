@@ -64,6 +64,9 @@ export interface Work extends Omit<WorkCard, 'rating' | 'entry_count' | 'last_on
   lists: { id: number; name: string; slug: string }[]
 }
 
+/** The to-watch note a title has, in whatever state it was left. */
+export interface WorkRec { id: number; type: MediaType | null; status: 'open' | 'done' | 'dismissed'; added_at: string | null; acted_at: string | null }
+
 export interface ProviderHit {
   type: MediaType
   title: string
@@ -92,6 +95,8 @@ export interface Rec {
   type: MediaType | null
   title: string
   year: number | null
+  /** The linked work's year, where the note has none of its own. */
+  work_year?: number | null
   creators: Creator[]
   poster_url: string | null
   recommender: string | null

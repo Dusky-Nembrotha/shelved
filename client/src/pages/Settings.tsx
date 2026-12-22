@@ -18,15 +18,23 @@ function PasswordCard() {
   const [confirm, setConfirm] = useState('')
   const [busy, setBusy] = useState(false)
 
-  const configured = auth.data?.configured ?? false
+  // Set the moment setup succeeds rather than when the status refetch lands.
+  const [justSet, setJustSet] = useState(false)
+  const configured = justSet || (auth.data?.configured ?? false)
+  // Until the status answers, nothing can be submitted to the right route.
+  const known = justSet || Boolean(auth.data)
 
   async function save() {
     if (next !== confirm) { toast('Those two do not match', 'error'); return }
     if (next.length < 8) { toast('At least 8 characters, please', 'error'); return }
+    if (!known) return
     setBusy(true)
     try {
-      await api.post('/auth/password', { current: configured ? current : undefined, password: next })
+      // Setup and change are different routes: the first needs no session,
+      // the second needs one and the current password.
+      await api.post(configured ? '/auth/password' : '/auth/setup', configured ? { current, password: next } : { password: next })
       toast(configured ? 'Password changed — other devices signed out' : 'Password set')
+      if (!configured) setJustSet(true)
       setCurrent(''); setNext(''); setConfirm('')
       auth.reload()
     } catch (err) {
@@ -37,7 +45,17 @@ function PasswordCard() {
   return (
     <section className="card card--pad-lg">
       <h2 style={{ marginBottom: 4 }}>Password</h2>
-      {configured ? (
+      {!known && auth.error ? (
+        <div className="promo promo--tip" style={{ marginBottom: 16 }}>
+          <div className="u-col" style={{ gap: 6 }}>
+            <strong style={{ fontSize: 14 }}>Could not check whether a password is set</strong>
+            <span className="u-sm u-dim">{auth.error}</span>
+            <button className="btn btn--sm" style={{ alignSelf: 'flex-start' }} onClick={() => auth.reload()}>Try again</button>
+          </div>
+        </div>
+      ) : !known ? (
+        <p className="u-sm u-mut" style={{ marginBottom: 16 }}>Checking…</p>
+      ) : configured ? (
         <p className="u-sm u-mut" style={{ marginBottom: 16 }}>
           A password is set. Changing it signs out every other device straight away.
         </p>
@@ -74,7 +92,7 @@ function PasswordCard() {
             value={confirm} onChange={(e) => setConfirm(e.target.value)} />
         </div>
         <div className="u-row" style={{ gap: 8 }}>
-          <button className="btn btn--primary" disabled={busy || !next} onClick={save}>
+          <button className="btn btn--primary" disabled={busy || !next || !known} onClick={save}>
             {busy ? 'Saving…' : configured ? 'Change password' : 'Set password'}
           </button>
           {configured && (
@@ -291,8 +309,8 @@ export function SettingsPage() {
             file on this machine. Nothing is sent anywhere except the metadata lookups you can see above.
           </p>
           <div className="u-row u-wrap" style={{ gap: 8 }}>
-            <a className="btn" href="/api/export?format=json" download><Icon name="import" size={14} /> Export JSON</a>
-            <a className="btn" href="/api/export?format=csv" download><Icon name="import" size={14} /> Export CSV</a>
+            <a className="btn" href={`${import.meta.env.BASE_URL.replace(/\/$/, '')}/api/export?format=json`} download><Icon name="import" size={14} /> Export JSON</a>
+            <a className="btn" href={`${import.meta.env.BASE_URL.replace(/\/$/, '')}/api/export?format=csv`} download><Icon name="import" size={14} /> Export CSV</a>
           </div>
         </section>
 

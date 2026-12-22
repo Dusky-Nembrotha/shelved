@@ -130,6 +130,13 @@ export async function things(ids) {
       poster_url: text(chunk, 'image') || attr(chunk, 'thumbnail'),
       runtime: Number(attr(chunk, 'playingtime')) || null,
       external_rating: Number(attr(chunk, 'average')) || null,
+      /*
+       * How many people have rated it, as the popularity every other provider
+       * reports. Without it two games of the same name were a coin toss, and
+       * the coin came down on a self-published "Parks" from 2016 with a dozen
+       * ratings rather than the Keymaster one with thirty thousand.
+       */
+      popularity: Number(attr(chunk, 'usersrated')) || null,
       metadata: {
         bgg_id: id,
         bgg_url: `https://boardgamegeek.com/boardgame/${id}`,
@@ -170,7 +177,14 @@ export async function search(term, limit = 12) {
   })
 
   const full = await things(found.slice(0, limit).map((f) => f.id))
-  return found.slice(0, limit).map((f) => full.get(f.id)).filter(Boolean)
+  const hits = found.slice(0, limit).map((f) => full.get(f.id)).filter(Boolean)
+  // Among exact matches the one everyone has heard of goes first; "oldest"
+  // only decides between editions nobody has rated.
+  return hits.sort((a, b) => {
+    const ax = a.title.toLowerCase() === want ? 0 : 1
+    const bx = b.title.toLowerCase() === want ? 0 : 1
+    return ax - bx || (b.popularity ?? 0) - (a.popularity ?? 0) || (a.year ?? 9999) - (b.year ?? 9999)
+  })
 }
 
 /**
