@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { Icon } from './Icon'
+import { Preview } from './Preview'
 import { artworkUrl } from '../lib/img'
 import { api, qs } from '../lib/api'
 import { useApp } from '../lib/store'
@@ -33,6 +34,16 @@ export function Palette() {
   const [remote, setRemote] = useState<ProviderHit[]>([])
   const [searching, setSearching] = useState(false)
   const [active, setActive] = useState(0)
+  /*
+   * The result being looked at, once the search itself has closed, and the
+   * page it was opened over. This component outlives the page, so going
+   * somewhere from the sheet — or from a sheet within it, which can only
+   * close itself — has to be what puts it away.
+   */
+  const [lookedAt, setLookedAt] = useState<{ hit: ProviderHit; on: string } | null>(null)
+  const looking = lookedAt?.on === location.key ? lookedAt.hit : null
+  // And for good: back to that page has the same key, and is not a request.
+  useEffect(() => setLookedAt(null), [location.key])
   const inputRef = useRef<HTMLInputElement>(null)
   // Replies can arrive out of order; only the newest query may paint.
   const seq = useRef(0)
@@ -54,7 +65,7 @@ export function Palette() {
 
   useEffect(() => {
     if (!paletteOpen) return
-    setQ(''); setLocal([]); setRemote([]); setActive(0)
+    setQ(''); setLocal([]); setRemote([]); setActive(0); setLookedAt(null)
     setScope(here ?? 'all')
     setField('any')
     setTimeout(() => inputRef.current?.focus(), 30)
@@ -102,7 +113,19 @@ export function Palette() {
   // Back dismisses the search rather than leaving the page behind it.
   useCloseOnBack(paletteOpen, () => setPaletteOpen(false))
 
-  if (!paletteOpen) return null
+  if (!paletteOpen) {
+    if (!looking) return null
+    return (
+      <Preview
+        target={{
+          type: looking.type, title: looking.title, year: looking.year,
+          creator: looking.creators?.[0]?.name ?? null, hit: looking,
+        }}
+        onClose={() => setLookedAt(null)}
+        onLog={(hit) => { setLookedAt(null); openLog({ kind: 'hit', hit }) }}
+      />
+    )
+  }
 
   const close = () => setPaletteOpen(false)
   const go = (path: string) => { close(); navigate(path) }
@@ -136,7 +159,12 @@ export function Palette() {
     if (!row) return
     if (row.kind === 'action') row.a.run()
     else if (row.kind === 'work') go(`/work/${row.w.id}`)
-    else { close(); openLog({ kind: 'hit', hit: row.h }) }
+    /*
+     * What it is before what you made of it. This went straight to the
+     * logging form, so the synopsis, the scores and where to watch it were
+     * only ever seen by going round through "See all results".
+     */
+    else { close(); setLookedAt({ hit: row.h, on: location.key }) }
   }
 
   return (
@@ -256,7 +284,7 @@ export function Palette() {
                       {[SECTION_META[row.h.type].singular, row.h.year, creatorLine(row.h.creators, 1)].filter(Boolean).join(' · ')}
                     </span>
                   </span>
-                  <span className="pill">Add</span>
+                  <Icon name="chevronRight" size={15} className="u-mut" />
                 </button>
               </div>
             )

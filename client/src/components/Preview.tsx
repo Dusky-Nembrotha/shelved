@@ -7,7 +7,7 @@ import { CreatorSheet } from './CreatorSheet'
 import { api, qs } from '../lib/api'
 import { useApp, useFetch } from '../lib/store'
 import { SECTION_META, creatorLine, fmtDate, fmtRuntime } from '../lib/format'
-import type { MediaType } from '../lib/types'
+import type { MediaType, ProviderHit } from '../lib/types'
 
 export interface PreviewTarget {
   type: MediaType
@@ -26,6 +26,8 @@ export interface PreviewTarget {
   recId?: number | null
   /** The note's own year as stored, where `year` is the lookup year (which may be its linked work's). */
   recYear?: number | null
+  /** The search result this was opened from, handed on whole when it is logged. */
+  hit?: ProviderHit
 }
 
 interface Provider { name: string; logo?: string | null }
@@ -55,11 +57,16 @@ interface PreviewBody {
  * deciding. This fetches the same details a work page would show, without
  * adding anything to the library.
  */
-export function Preview({ target, onClose, onLogged, onRemoved }: {
+export function Preview({ target, onClose, onLogged, onLog, onRemoved }: {
   target: PreviewTarget
   onClose: () => void
   /** Told what was created, so the caller can offer a rating and a date. */
   onLogged?: (thing: { workId: number; entryId: number | null; title: string; type: MediaType; consumedOn: string | null; noticed?: boolean }) => void
+  /**
+   * Given when the page has a fuller form for logging — a rating, a date, a
+   * review — which then opens in place of the entry this sheet would make.
+   */
+  onLog?: (hit: ProviderHit) => void
   /** Told when it was taken off the to-watch list, so the list can redraw. */
   onRemoved?: () => void
 }) {
@@ -131,6 +138,27 @@ export function Preview({ target, onClose, onLogged, onRemoved }: {
     } catch (err) { toast((err as Error).message, 'error') }
     finally { setBusy(false) }
   }
+
+  /** What to log: the search result itself, or what this sheet looked up. */
+  function asHit(): ProviderHit {
+    return target.hit ?? {
+      type: target.type,
+      title: p?.title ?? target.title,
+      year: p?.year ?? target.year ?? null,
+      release_date: p?.release_date ?? null,
+      poster_url: p?.poster_url ?? null,
+      creators: p?.creators ?? [],
+      genres: p?.genres ?? [],
+      overview: p?.overview ?? null,
+      provider: p?.provider ?? 'preview',
+      runtime: p?.runtime ?? null,
+      pages: p?.pages ?? null,
+    }
+  }
+
+  // A search result is enough to open the form with, whether or not the
+  // lookup behind this sheet has come back, or ever does.
+  const canLogNow = Boolean(onLog && target.hit)
 
   async function add(mode: 'done' | 'planned') {
     setBusy(true)
@@ -247,7 +275,7 @@ export function Preview({ target, onClose, onLogged, onRemoved }: {
     return <CreatorSheet name={creator} type={target.type} onClose={() => setCreator(null)} />
   }
   if (also) {
-    return <Preview target={also} onClose={() => setAlso(null)} onLogged={onLogged} />
+    return <Preview target={also} onClose={() => setAlso(null)} onLogged={onLogged} onLog={onLog} />
   }
 
   return (
@@ -266,7 +294,8 @@ export function Preview({ target, onClose, onLogged, onRemoved }: {
           <>
             <button className="btn btn--ghost" onClick={onClose}>Close</button>
             {/*
-              * Nothing but Close when the lookup never arrived. Away from the
+              * Nothing but Close when the lookup never arrived — unless this
+              * came from a search result, which can be logged as it is. Away from the
               * LAN and off Tailscale the app still opens — the bundle is in
               * the service worker's cache — so this sheet used to appear
               * blank, with buttons that posted into the void.
@@ -285,8 +314,8 @@ export function Preview({ target, onClose, onLogged, onRemoved }: {
                 {meta.planned}
               </button>
             )}
-            {!error && (
-              <button className="btn btn--primary" disabled={busy || loading} onClick={() => add('done')}>
+            {(!error || canLogNow) && (
+              <button className="btn btn--primary" disabled={busy || (loading && !canLogNow)} onClick={() => (onLog ? onLog(asHit()) : add('done'))}>
                 <Icon name="check" size={14} /> {meta.verb}
                 {target.consumedOn ? ` · ${fmtDate(target.consumedOn)}` : ''}
               </button>
