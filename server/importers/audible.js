@@ -1,5 +1,5 @@
 import { parseCsvObjects, columnIndex, pick, hasAnyColumn } from '../lib/csv.js'
-import { parseDate, parseRating, parseYear, parseRuntime, splitPeople, normaliseTitle } from '../lib/util.js'
+import { parseDate, parseRating, parseYear, parseRuntime, splitPeople, titleIdent } from '../lib/util.js'
 import { record, keyFor } from './shared.js'
 
 export const id = 'audible'
@@ -82,7 +82,7 @@ export function parse(files) {
       const rawTitle = pick(row, ['Title', 'Book Title', 'Product Name'], idx)
       const title = tidy(rawTitle)
       if (!title) continue
-      const key = asin || normaliseTitle(title)
+      const key = asin || titleIdent(title)
       if (!key) continue
 
       if (isWishlist) {

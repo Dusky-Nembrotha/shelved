@@ -1,5 +1,5 @@
 import { parseCsvObjects, columnIndex } from '../lib/csv.js'
-import { normaliseTitle, parseYear, canonicalGenres } from '../lib/util.js'
+import { titleIdent, parseYear, canonicalGenres } from '../lib/util.js'
 import { record, keyFor } from './shared.js'
 
 /**
@@ -140,8 +140,7 @@ export function parse(files, opts = {}) {
        * silently dropped and the third was filed under a key that collided
        * with everything else of its kind.
        */
-      const ident = (value) => normaliseTitle(value) || String(value).trim().toLowerCase()
-      const key = `${ident(names[0])}|${ident(title)}`
+      const key = `${titleIdent(names[0])}|${titleIdent(title)}`
       if (seen.has(key)) continue
       seen.add(key)
 
@@ -179,7 +178,7 @@ export function parse(files, opts = {}) {
         status: 'completed',
         // keyFor drops empty parts, so the same fallback is needed here or
         // every non-Latin title by one artist shares one key.
-        external_key: keyFor('playlist', 'track', [ident(names[0]), ident(title)]),
+        external_key: keyFor('playlist', 'track', [titleIdent(names[0]), titleIdent(title)]),
       }))
     }
   }

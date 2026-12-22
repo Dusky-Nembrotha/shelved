@@ -1,7 +1,7 @@
 import { Router } from 'express'
 import { all, get, run, json, tx } from '../lib/db.js'
 import { WORK_CARD_SQL, workWithStats, upsertWork, hydrate } from '../lib/works.js'
-import { TYPES, SECTIONS, normaliseTitle, sortTitle, today, clamp, yearsAgree, sameTitle, titleKey, noteYear, nearYear } from '../lib/util.js'
+import { TYPES, SECTIONS, normaliseTitle, sortTitle, today, clamp, yearsAgree, sameTitle, titleKey, noteYear, nearYear, titleIdent, readYear, readId } from '../lib/util.js'
 import { openNoteAsSeen, linkedWorkFor, linkHolds } from '../lib/notes.js'
 import { searchProviders, searchAllTypes, bookNoise, enrich, screenRatings, chooseBest, tmdb, ol, itunes, mb, wiki, wikidata, omdb, gbooks, imdbdata, steam, boardgame } from '../providers/index.js'
 import { foldGenres, genreFacets, matchesGenre } from '../lib/genres.js'
@@ -536,6 +536,14 @@ router.patch('/works/:id', (req, res) => {
   const allowed = ['title', 'year', 'overview', 'poster_url', 'backdrop_url', 'runtime', 'pages', 'type']
   const patch = {}
   for (const k of allowed) if (k in req.body) patch[k] = req.body[k]
+  if ('year' in patch) {
+    patch.year = readYear(patch.year)
+    if (patch.year === undefined) return res.status(400).json({ error: 'That is not a year' })
+  }
+  // A blank title would be stored without its derived columns, and be found by nothing.
+  if ('title' in patch && !String(patch.title ?? '').trim()) {
+    return res.status(400).json({ error: 'A title is required' })
+  }
   if ('genres' in req.body) patch.genres = JSON.stringify(req.body.genres || [])
   if ('creators' in req.body) patch.creators = JSON.stringify(req.body.creators || [])
   /*
@@ -1251,7 +1259,7 @@ router.get('/hot', async (req, res) => {
      */
     const wikiViews = await wiki.topViews({ days: 2 }).catch(() => new Map())
     const seenOnWiki = items
-      .map((item) => ({ item, views: wikiViews.get(normaliseTitle(item.title)) ?? 0 }))
+      .map((item) => ({ item, views: wikiViews.get(titleIdent(item.title)) ?? 0 }))
       .filter((x) => x.views > 0)
       .sort((a, b) => b.views - a.views)
     const wikiRank = new Map(seenOnWiki.map((x, i) => [x.item, i]))
@@ -1988,13 +1996,13 @@ router.post('/log', (req, res) => {
   if (rec_id !== undefined && !(typeof rec_seen?.title === 'string' && rec_seen.title.trim())) {
     return res.status(400).json({ error: 'Say which note that is (rec_seen.title)' })
   }
-  // A positive whole number, sent as one or as its digits, so that the note's
-  // linked id can be compared to it. Anything else counts as no id at all.
-  const givenId = typeof work_id === 'number' ? work_id
-    : typeof work_id === 'string' && /^[1-9]\d*$/.test(work_id) ? Number(work_id)
-      : null
-  const byId = Number.isSafeInteger(givenId) && givenId > 0
-  let id = byId ? givenId : null
+  if (readYear(work?.year) === undefined || readYear(rec_seen?.year) === undefined) {
+    return res.status(400).json({ error: 'That is not a year' })
+  }
+  // A number, so that the note's linked id can be compared to it. Anything
+  // that is not an id counts as none at all.
+  let id = readId(work_id)
+  const byId = id !== null
   // The year the pick states, in its field or its title, decides which
   // record it lands on and which note it answers.
   const pickYear = work ? noteYear(work) : null

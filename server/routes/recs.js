@@ -7,7 +7,7 @@ import { setting } from '../lib/settings.js'
 import { enrich } from '../providers/index.js'
 import { upsertWork } from '../lib/works.js'
 import { queueEnrichment } from '../enrich.js'
-import { sameTitle, today, TYPES, yearsAgree, noteYear, nearYear } from '../lib/util.js'
+import { sameTitle, today, TYPES, yearsAgree, noteYear, nearYear, readYear } from '../lib/util.js'
 import { noteIs, openNoteAsSeen, linkedWorkFor, linkHolds } from '../lib/notes.js'
 import { currentUserId } from '../lib/user.js'
 
@@ -64,6 +64,7 @@ router.get('/recs', (req, res) => {
 router.post('/recs', async (req, res) => {
   const { title, type, recommender, note, source_url, priority, creators, enrichNow = true } = req.body
   if (!String(title ?? '').trim()) return res.status(400).json({ error: 'A title is required' })
+  if (readYear(req.body.year) === undefined) return res.status(400).json({ error: 'That is not a year' })
   // The year asked for, or the one written into the title — "Dune (1984)"
   // names its release as surely as a year field does, and ahead of enrichment.
   const year = noteYear({ title, year: req.body.year })
@@ -196,8 +197,11 @@ router.patch('/recs/:id', (req, res) => {
   if (patch.status === 'done' || patch.status === 'dismissed') patch.acted_at = new Date().toISOString()
   // No type is NULL, not "": every list filter and type fill reads NULL.
   if ('type' in patch && !patch.type) patch.type = null
-  // And no year likewise.
-  if ('year' in patch && (patch.year == null || patch.year === '')) patch.year = null
+  // And no year likewise; a year is stored as a number, never as its digits.
+  if ('year' in patch) {
+    patch.year = readYear(patch.year)
+    if (patch.year === undefined) return res.status(400).json({ error: 'That is not a year' })
+  }
   // A note is its title; one without is nothing to find or to check.
   if ('title' in patch && !String(patch.title ?? '').trim()) {
     return res.status(400).json({ error: 'A title is required' })
@@ -254,11 +258,9 @@ router.delete('/recs/:id', (req, res) => {
   // A condition with nothing in it is a mistake, not a pass.
   const blank = expectKeys.find((k) => req.query[k].trim() === '')
   if (blank) return res.status(400).json({ error: `Empty ${blank}` })
-  // And a year that is a year: "abc" would otherwise read as no year and
-  // pass. Any year the app stores — Open Library gives 18xx first
-  // publication years, and nothing stops a note being dated 800 or BC —
-  // so any non-zero integer, which is what noteYear reads.
-  if ('expect_year' in req.query && !/^-?[1-9]\d{0,5}$/.test(expect_year.trim())) {
+  // And a year that is a year, by the rule the writes use: "abc" would
+  // otherwise read as no year and pass.
+  if ('expect_year' in req.query && !readYear(expect_year)) {
     return res.status(400).json({ error: 'expect_year must be a year' })
   }
   if (expectKeys.length) {
@@ -350,6 +352,7 @@ router.post('/recommendations/dismiss', (req, res) => {
 router.post('/recommendations/save', (req, res) => {
   const p = req.body.pick
   if (!p?.title) return res.status(400).json({ error: 'pick.title is required' })
+  if (readYear(p.year) === undefined) return res.status(400).json({ error: 'That is not a year' })
   const stmt = run(
     `INSERT INTO recs (user_id, type, title, year, creators, poster_url, recommender, note, priority, status, origin, engine_reason, engine_score, added_at)
      VALUES (?,?,?,?,?,?,?,?,?,'open','engine',?,?,?)`,
@@ -372,6 +375,9 @@ router.post('/recommendations/log', async (req, res) => {
   }
   const p = req.body.pick || req.body
   if (!p?.title || !p?.type) return res.status(400).json({ error: 'title and type are required' })
+  if (readYear(p.year) === undefined || readYear(rec_seen?.year) === undefined) {
+    return res.status(400).json({ error: 'That is not a year' })
+  }
   let seed = {
     // A year written into the note's title counts, so "Dune (1984)" does not
     // land on the 2021 record by title alone.

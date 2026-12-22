@@ -2,7 +2,7 @@ import { Router } from 'express'
 import { all, get, run, json, DATA_DIR } from '../lib/db.js'
 import { getSettings, saveSettings, publicSettings } from '../lib/settings.js'
 import { clearCache } from '../lib/http.js'
-import { slugify } from '../lib/util.js'
+import { slugify, readId } from '../lib/util.js'
 import { currentUserId } from '../lib/user.js'
 import { WORK_CARD_SQL, hydrate } from '../lib/works.js'
 import { toCsv } from '../lib/csv.js'
@@ -82,7 +82,7 @@ router.get('/lists/:slug', (req, res) => {
 router.post('/lists/:slug/items', (req, res) => {
   const list = get('SELECT * FROM lists WHERE slug = ?', req.params.slug)
   if (!list) return res.status(404).json({ error: 'Not found' })
-  const workId = Number(req.body.work_id)
+  const workId = readId(req.body.work_id)
   if (!workId) return res.status(400).json({ error: 'work_id is required' })
   const next = get('SELECT ifnull(max(position), 0) + 1 p FROM list_items WHERE list_id = ?', list.id).p
   run(

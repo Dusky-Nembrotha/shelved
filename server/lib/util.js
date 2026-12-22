@@ -50,6 +50,40 @@ export function normaliseTitle(title) {
     .replace(/^(the|a|an)\s+/, '')
 }
 
+/*
+ * A title as part of a key: normalised, or as written where normalising
+ * leaves nothing. "봄날", "∞" and "[REC]" all normalise to the empty string,
+ * so a key built on that alone is one key for every such title. The same
+ * string as normaliseTitle for every other title, so keys already stored
+ * still match; and still empty for no title, which key builders drop.
+ */
+export function titleIdent(title) {
+  return normaliseTitle(title) || String(title ?? '').trim().toLowerCase()
+}
+
+/*
+ * A year as sent by a caller: the number, null for none given (including 0,
+ * which is how some sources say unknown), or undefined for something that is
+ * not a year. Four digits either side of zero: a book can be from 180 and a
+ * board game from 2600 BC, but "20211" is a slip and [2021] is not a number.
+ */
+export function readYear(value) {
+  if (value == null || value === '') return null
+  const n = typeof value === 'number' ? value
+    : typeof value === 'string' && /^\s*-?\d{1,4}\s*$/.test(value) ? Number(value)
+      : NaN
+  if (!Number.isInteger(n) || Math.abs(n) > 9999) return undefined
+  return n || null
+}
+
+/** A row id as sent by a caller, a number or its digits; null if it is neither. */
+export function readId(value) {
+  const n = typeof value === 'number' ? value
+    : typeof value === 'string' && /^[1-9]\d*$/.test(value) ? Number(value)
+      : NaN
+  return Number.isSafeInteger(n) && n > 0 ? n : null
+}
+
 export function parseYear(value) {
   if (value == null) return null
   const m = String(value).match(/(18|19|20|21)\d{2}/)
@@ -261,8 +295,10 @@ export function plainText(value) {
  * strips and which would otherwise let the note pass for any Dune at all.
  */
 export function noteYear(r) {
-  // A number, whatever arrived: "2021" from a query string is 2021.
-  if (r?.year != null && r.year !== '' && Number(r.year)) return Number(r.year)
+  // A number, whatever arrived: "2021" from a query string is 2021. What is
+  // not a year is no year; the routes that store one refuse it before here.
+  const year = readYear(r?.year)
+  if (year) return year
   const m = /\((19|20)\d{2}\)\s*$/.exec(String(r?.title ?? ''))
   return m ? Number(m[0].slice(1, 5)) : null
 }

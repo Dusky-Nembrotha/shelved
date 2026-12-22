@@ -1,5 +1,5 @@
 import { parseCsvObjects, columnIndex, pick, hasAnyColumn } from '../lib/csv.js'
-import { parseDate, parseRating, parseYear, splitPeople, normaliseTitle } from '../lib/util.js'
+import { parseDate, parseRating, parseYear, splitPeople, titleIdent } from '../lib/util.js'
 import { record, keyFor } from './shared.js'
 
 export const id = 'letterboxd'
@@ -83,7 +83,7 @@ export function parseFile({ filename, text }) {
         kind: 'rec',
         recommender: 'Letterboxd watchlist',
         source_url: uri || null,
-        external_key: keyFor('letterboxd', 'watchlist', [slug || normaliseTitle(title)]),
+        external_key: keyFor('letterboxd', 'watchlist', [slug || titleIdent(title)]),
       }))
       continue
     }
@@ -94,7 +94,7 @@ export function parseFile({ filename, text }) {
         listName: listName || 'Letterboxd list',
         note: pick(row, ['Notes', 'Description'], idx) || null,
         position: Number(pick(row, ['Position'], idx)) || 0,
-        external_key: keyFor('letterboxd', 'list', [listName, slug || normaliseTitle(title)]),
+        external_key: keyFor('letterboxd', 'list', [listName, slug || titleIdent(title)]),
       }))
       continue
     }
@@ -105,7 +105,7 @@ export function parseFile({ filename, text }) {
         liked: true,
         merge: true,
         consumed_on: null,
-        external_key: keyFor('letterboxd', 'like', [slug || normaliseTitle(title)]),
+        external_key: keyFor('letterboxd', 'like', [slug || titleIdent(title)]),
       }))
       continue
     }
@@ -124,8 +124,8 @@ export function parseFile({ filename, text }) {
       // already describes, so they merge into an existing entry if there is one.
       merge: !isDiaryShaped,
       external_key: isDiaryShaped
-        ? keyFor('letterboxd', 'diary', [slug || normaliseTitle(title), date || ''])
-        : keyFor('letterboxd', role, [slug || normaliseTitle(title)]),
+        ? keyFor('letterboxd', 'diary', [slug || titleIdent(title), date || ''])
+        : keyFor('letterboxd', role, [slug || titleIdent(title)]),
     }))
   }
   return out

@@ -1,4 +1,4 @@
-import { parseDate, normaliseTitle } from '../lib/util.js'
+import { parseDate, titleIdent } from '../lib/util.js'
 import { record, keyFor } from './shared.js'
 
 export const id = 'spotify'
@@ -74,7 +74,7 @@ export function parse(files, opts = {}) {
           creators: album.artist ? [{ role: 'Artist', name: album.artist }] : [],
           recommender: 'Saved on Spotify',
           spotify_id: (album.uri || '').split(':').pop() || null,
-          external_key: keyFor('spotify', 'saved-album', [normaliseTitle(album.album || album.name)]),
+          external_key: keyFor('spotify', 'saved-album', [titleIdent(album.album || album.name)]),
         }))
       }
       for (const show of data.shows || []) {
@@ -85,7 +85,7 @@ export function parse(files, opts = {}) {
           title: show.name,
           creators: show.publisher ? [{ role: 'Publisher', name: show.publisher }] : [],
           recommender: 'Followed on Spotify',
-          external_key: keyFor('spotify', 'saved-show', [normaliseTitle(show.name)]),
+          external_key: keyFor('spotify', 'saved-show', [titleIdent(show.name)]),
         }))
       }
       for (const playlist of data.playlists || []) {
@@ -98,7 +98,7 @@ export function parse(files, opts = {}) {
             listName: `Spotify · ${playlist.name}`,
             title: t.trackName,
             creators: t.artistName ? [{ role: 'Artist', name: t.artistName }] : [],
-            external_key: keyFor('spotify', 'playlist', [playlist.name, normaliseTitle(t.trackName)]),
+            external_key: keyFor('spotify', 'playlist', [playlist.name, titleIdent(t.trackName)]),
           }))
         }
       }
@@ -116,7 +116,7 @@ export function parse(files, opts = {}) {
 
       if (episode && showName) {
         if (includePodcasts && ms > 60000) {
-          addPlay(shows, normaliseTitle(showName), { title: showName, ms, date, track: episode, type: 'podcast' })
+          addPlay(shows, titleIdent(showName), { title: showName, ms, date, track: episode, type: 'podcast' })
         }
         continue
       }
@@ -124,12 +124,12 @@ export function parse(files, opts = {}) {
       if (ms < 30000) continue                       // under 30s is not a listen
 
       const albumTitle = album || trackName
-      addPlay(albums, `${normaliseTitle(artist)}|${normaliseTitle(albumTitle)}`, {
+      addPlay(albums, `${titleIdent(artist)}|${titleIdent(albumTitle)}`, {
         title: albumTitle, artist, ms, date, track: trackName, type: 'album',
         spotify_id: (row.spotify_track_uri || '').split(':').pop() || null,
       })
       if (includeTracks) {
-        addPlay(tracks, `${normaliseTitle(artist)}|${normaliseTitle(trackName)}`, {
+        addPlay(tracks, `${titleIdent(artist)}|${titleIdent(trackName)}`, {
           title: trackName, artist, ms, date, type: 'track',
           spotify_id: (row.spotify_track_uri || '').split(':').pop() || null,
         })
@@ -155,7 +155,7 @@ export function parse(files, opts = {}) {
         first_played: agg.first,
         source: 'spotify',
       },
-      external_key: keyFor('spotify', 'album', [normaliseTitle(agg.artist), normaliseTitle(agg.title)]),
+      external_key: keyFor('spotify', 'album', [titleIdent(agg.artist), titleIdent(agg.title)]),
     }))
   }
 
@@ -169,7 +169,7 @@ export function parse(files, opts = {}) {
       consumed_on: agg.last,
       progress: `${agg.plays} plays`,
       metadata: { play_count: agg.plays, ms_played: agg.ms, source: 'spotify' },
-      external_key: keyFor('spotify', 'track', [normaliseTitle(agg.artist), normaliseTitle(agg.title)]),
+      external_key: keyFor('spotify', 'track', [titleIdent(agg.artist), titleIdent(agg.title)]),
     }))
   }
 
@@ -181,7 +181,7 @@ export function parse(files, opts = {}) {
       consumed_on: agg.last,
       progress: `${agg.tracks.size} episodes · ${Math.round(agg.ms / 3600000)} h`,
       metadata: { episodes_played: agg.tracks.size, ms_played: agg.ms, source: 'spotify' },
-      external_key: keyFor('spotify', 'podcast', [normaliseTitle(agg.title)]),
+      external_key: keyFor('spotify', 'podcast', [titleIdent(agg.title)]),
     }))
   }
 

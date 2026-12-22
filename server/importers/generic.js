@@ -1,5 +1,5 @@
 import { parseCsvObjects, columnIndex, pick } from '../lib/csv.js'
-import { parseDate, parseRating, parseYear, splitPeople, normaliseTitle } from '../lib/util.js'
+import { parseDate, parseRating, parseYear, splitPeople, titleIdent } from '../lib/util.js'
 import { record, keyFor, looksLikeTv } from './shared.js'
 
 export const id = 'generic'
@@ -116,7 +116,7 @@ export function parse(files, opts = {}) {
           kind: 'rec',
           recommender: sourceName,
           note: pick(row, col('notes'), idx) || null,
-          external_key: keyFor(sourceName, 'rec', [type, normaliseTitle(title)]),
+          external_key: keyFor(sourceName, 'rec', [type, titleIdent(title)]),
         }))
         continue
       }
@@ -132,7 +132,7 @@ export function parse(files, opts = {}) {
         review: pick(row, col('review'), idx) || null,
         notes: pick(row, col('notes'), idx) || null,
         tags,
-        external_key: keyFor(sourceName, 'row', [type, normaliseTitle(title), pick(row, col('consumed_on'), idx)]),
+        external_key: keyFor(sourceName, 'row', [type, titleIdent(title), pick(row, col('consumed_on'), idx)]),
       }))
     }
   }

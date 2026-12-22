@@ -11,11 +11,11 @@ import * as gbooks from './googlebooks.js'
 import * as imdbdata from './imdbdata.js'
 import * as boardgame from './boardgame.js'
 import * as steam from './steam.js'
-import { normaliseTitle, uniqueBy, sameTitle } from '../lib/util.js'
+import { normaliseTitle, titleIdent, uniqueBy, sameTitle } from '../lib/util.js'
 
 export { tmdb, itunes, ol, mb, tvmaze, wiki, wikidata, omdb, gbooks, imdbdata, boardgame, steam }
 
-const fp = (c) => `${c.type}|${normaliseTitle(c.title)}|${c.year || ''}`
+const fp = (c) => `${c.type}|${titleIdent(c.title)}|${c.year || ''}`
 
 /**
  * Which providers cover which media type. TMDB is optional (needs a key) but

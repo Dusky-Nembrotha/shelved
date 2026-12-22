@@ -1,5 +1,5 @@
 import { parseCsvObjects, columnIndex, pick, hasAnyColumn } from '../lib/csv.js'
-import { parseDate, parseRating, parseYear, normaliseTitle } from '../lib/util.js'
+import { parseDate, parseRating, parseYear, titleIdent } from '../lib/util.js'
 import { record, keyFor, rollUpEpisodes } from './shared.js'
 
 export const id = 'trakt'
@@ -77,7 +77,7 @@ function parseJson(data, filename) {
         ...base,
         kind: 'rec',
         recommender: 'Trakt watchlist',
-        external_key: keyFor('trakt', 'watchlist', [base.type, normaliseTitle(base.title)]),
+        external_key: keyFor('trakt', 'watchlist', [base.type, titleIdent(base.title)]),
       }))
       continue
     }
@@ -96,7 +96,7 @@ function parseJson(data, filename) {
         }
       }
       if (!item.seasons.length) {
-        entries.push(record({ ...base, rating, consumed_on: date, external_key: keyFor('trakt', 'show', [normaliseTitle(base.title)]) }))
+        entries.push(record({ ...base, rating, consumed_on: date, external_key: keyFor('trakt', 'show', [titleIdent(base.title)]) }))
       }
       continue
     }
@@ -111,7 +111,7 @@ function parseJson(data, filename) {
       consumed_on: date,
       is_repeat: (item.plays || 1) > 1,
       progress: (item.plays || 1) > 1 ? `Watched ${item.plays}×` : null,
-      external_key: keyFor('trakt', base.type, [normaliseTitle(base.title), date || '']),
+      external_key: keyFor('trakt', base.type, [titleIdent(base.title), date || '']),
     }))
   }
 
@@ -144,7 +144,7 @@ function parseCsvFile(file) {
     const date = parseDate(pick(row, ['watched at', 'watched_at', 'last watched at', 'rated at', 'listed at'], idx))
 
     if (isWatchlist) {
-      out.push(record({ ...base, kind: 'rec', recommender: 'Trakt watchlist', external_key: keyFor('trakt', 'watchlist', [type, normaliseTitle(title)]) }))
+      out.push(record({ ...base, kind: 'rec', recommender: 'Trakt watchlist', external_key: keyFor('trakt', 'watchlist', [type, titleIdent(title)]) }))
       continue
     }
     if (type === 'tv' && (season || episodeNo)) {
@@ -155,7 +155,7 @@ function parseCsvFile(file) {
       ...base,
       rating,
       consumed_on: date,
-      external_key: keyFor('trakt', type, [normaliseTitle(title), date || '']),
+      external_key: keyFor('trakt', type, [titleIdent(title), date || '']),
     }))
   }
   return [...out, ...rollUpEpisodes(episodeRows, { source: 'trakt' })]

@@ -1,5 +1,5 @@
 import { parseCsvObjects, columnIndex, pick, hasAnyColumn } from '../lib/csv.js'
-import { parseDate, parseRating, parseYear, splitPeople, normaliseTitle } from '../lib/util.js'
+import { parseDate, parseRating, parseYear, splitPeople, titleIdent } from '../lib/util.js'
 import { record, keyFor } from './shared.js'
 
 export const id = 'storygraph'
@@ -60,7 +60,7 @@ export function parse(files) {
           kind: 'rec',
           recommender: 'StoryGraph to-read',
           note: pick(row, ['Review'], idx) || null,
-          external_key: keyFor('storygraph', 'toread', [uid || normaliseTitle(title)]),
+          external_key: keyFor('storygraph', 'toread', [uid || titleIdent(title)]),
         }))
         continue
       }
@@ -75,7 +75,7 @@ export function parse(files) {
         tags,
         consumed_on: status === 'completed' ? dateRead : null,
         is_repeat: (Number(pick(row, ['Read Count'], idx)) || 0) > 1,
-        external_key: keyFor('storygraph', 'read', [uid || normaliseTitle(title)]),
+        external_key: keyFor('storygraph', 'read', [uid || titleIdent(title)]),
       }))
     }
   }

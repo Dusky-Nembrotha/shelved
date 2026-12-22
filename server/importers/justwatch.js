@@ -1,5 +1,5 @@
 import { parseCsvObjects, columnIndex, pick, hasAnyColumn } from '../lib/csv.js'
-import { parseDate, parseRating, parseYear, normaliseTitle } from '../lib/util.js'
+import { parseDate, parseRating, parseYear, titleIdent } from '../lib/util.js'
 import { record, keyFor } from './shared.js'
 
 export const id = 'justwatch'
@@ -59,7 +59,7 @@ export function parse(files) {
           recommender: 'JustWatch watchlist',
           source_url: base.metadata.justwatch_url,
           note: base.metadata.providers ? `Streaming on ${base.metadata.providers}` : null,
-          external_key: keyFor('justwatch', 'watchlist', [type, normaliseTitle(title)]),
+          external_key: keyFor('justwatch', 'watchlist', [type, titleIdent(title)]),
         }))
         continue
       }
@@ -69,7 +69,7 @@ export function parse(files) {
         rating,
         consumed_on: date,
         progress: base.season ? `Season ${base.season}` : null,
-        external_key: keyFor('justwatch', 'seen', [type, normaliseTitle(title), base.season ?? '']),
+        external_key: keyFor('justwatch', 'seen', [type, titleIdent(title), base.season ?? '']),
       }))
     }
   }

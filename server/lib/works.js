@@ -1,5 +1,5 @@
 import { all, get, run, json } from './db.js'
-import { normaliseTitle, sortTitle, uniqueBy, canonicalGenres, noteYear } from './util.js'
+import { normaliseTitle, sortTitle, uniqueBy, canonicalGenres, noteYear, sameTitle } from './util.js'
 
 const ID_FIELDS = ['tmdb_id', 'imdb_id', 'isbn', 'olid', 'asin', 'spotify_id', 'mbid', 'itunes_id']
 
@@ -27,12 +27,17 @@ export function findWork({ type: rawType, title, year, ...ids }) {
   if (!title) return undefined
 
   const norm = normaliseTitle(title)
+  /*
+   * sort_title is here for its lower-casing, which SQLite's lower() only does
+   * for ASCII. But it also drops foreign articles, "die" among them, so what
+   * it finds has to be the same title too: "Die Hard" is not "Hard".
+   */
   const candidates = all(
     `SELECT * FROM works WHERE type = ? AND (lower(title) = ? OR sort_title = ?)`,
     type,
     String(title).toLowerCase(),
     sortTitle(title),
-  )
+  ).filter((w) => sameTitle(w.title, title))
   let pool = candidates
   /*
    * A title of nothing but punctuation or a non-Latin script normalises to

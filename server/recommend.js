@@ -1,5 +1,5 @@
 import { all, get, run, json } from './lib/db.js'
-import { normaliseTitle, decade, uniqueBy, clamp, TYPES } from './lib/util.js'
+import { normaliseTitle, titleIdent, decade, uniqueBy, clamp, TYPES } from './lib/util.js'
 import { systemUserId } from './lib/user.js'
 import { tmdb, itunes, ol, mb, tvmaze, wiki, gbooks, steam, boardgame, bookNoise } from './providers/index.js'
 import { coverUrl } from './providers/openlibrary.js'
@@ -1205,16 +1205,16 @@ function explain(candidate, profile, contributions, crowdSlot) {
 function excluded() {
   const logged = new Set(
     all('SELECT DISTINCT w.type, w.title FROM works w JOIN entries e ON e.work_id = w.id')
-      .map((r) => `${r.type}|${normaliseTitle(r.title)}`),
+      .map((r) => `${r.type}|${titleIdent(r.title)}`),
   )
   for (const r of all("SELECT ifnull(type,'') type, title FROM recs WHERE status IN ('open','dismissed','done')")) {
-    logged.add(`${r.type}|${normaliseTitle(r.title)}`)
+    logged.add(`${r.type}|${titleIdent(r.title)}`)
   }
   for (const r of all('SELECT fingerprint FROM rec_blocks')) logged.add(r.fingerprint)
   return logged
 }
 
-const fpOf = (c) => c.fingerprint || `${c.type}|${normaliseTitle(c.title)}`
+const fpOf = (c) => c.fingerprint || `${c.type}|${titleIdent(c.title)}`
 
 /*
  * How far the crowd's view moves a score. Its score is on the scale of a star
@@ -1335,7 +1335,7 @@ export function rank(candidates, profile, {
   const merged = new Map()
 
   for (const c of candidates) {
-    const fp = `${c.type}|${normaliseTitle(c.title)}`
+    const fp = `${c.type}|${titleIdent(c.title)}`
     if (skip.has(fp)) continue
     const prev = merged.get(fp)
     if (prev) {
@@ -1932,7 +1932,11 @@ export async function recommend(type, { limit = 12, force = false, breadth = 1 }
  * *sort of thing* again. The pick is kept alongside the verdict so the second
  * half of that promise can be honoured.
  */
-export function blockRecommendation(fingerprint, reason, pick) {
+export function blockRecommendation(given, reason, pick) {
+  // A list cached before titleIdent has "track|" for a title that normalises
+  // to nothing; blocking that would block nothing. Any other is kept as sent.
+  const fingerprint = /^[^|]+\|$/.test(String(given)) && pick?.type && pick?.title
+    ? fpOf({ type: pick.type, title: pick.title }) : given
   const attrs = pick && (pick.genres?.length || pick.creators?.length)
     ? JSON.stringify({
         genres: (pick.genres || []).slice(0, 6),

@@ -1,6 +1,6 @@
 import { all, get, run, tx, json } from '../lib/db.js'
-import { upsertWork } from '../lib/works.js'
-import { slugify, normaliseTitle, today } from '../lib/util.js'
+import { upsertWork, findWork } from '../lib/works.js'
+import { slugify, today, noteYear, yearsAgree, readYear } from '../lib/util.js'
 import { systemUserId } from '../lib/user.js'
 import { queueEnrichment, queueAllRecArtwork } from '../enrich.js'
 
@@ -8,7 +8,20 @@ import { queueEnrichment, queueAllRecArtwork } from '../enrich.js'
  * Write staged records to the database. Idempotent: re-importing the same
  * export updates rather than duplicates, thanks to external_key.
  */
-export function applyRecords(records, { source, filename, dryRun = false, enrich = true } = {}) {
+export function applyRecords(given, { source, filename, dryRun = false, enrich = true } = {}) {
+  // A year as the app stores one. A file's date in that field gives its year;
+  // kept whole, it would make a note no later request could name. Only a
+  // date: a year picked out of junk would outrank the one in the title.
+  const dated = (v) => {
+    const m = /^\s*(\d{4})([-/])(\d{1,2})(?:\2(\d{1,2})(?:[T ]\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?\s*(?:Z|[+-]\d{2}:?\d{2})?)?)?\s*$/.exec(String(v ?? ''))
+    if (!m) return null
+    // The day has to exist: a date rolls over ("2001-02-30" is 2 March) if not.
+    const [y, mo, d] = [Number(m[1]), Number(m[3]), Number(m[4] ?? 1)]
+    const at = new Date(Date.UTC(2000, mo - 1, d))
+    at.setUTCFullYear(y, mo - 1, d)
+    return at.getUTCMonth() === mo - 1 && at.getUTCDate() === d ? readYear(y) : null
+  }
+  const records = given.map((r) => ({ ...r, year: readYear(r.year) ?? dated(r.year) }))
   const summary = {
     source,
     filename: filename || null,
@@ -189,7 +202,10 @@ function applyEntry(r, work, source, summary) {
 }
 
 function applyRec(r, source, summary) {
-  const existingWork = findExistingWork(r)
+  // Found as an entry's work would be, so a watchlist row and a diary row for
+  // one film agree on which record that is. By title and year only: a link
+  // has to hold on the year (lib/notes.js), which an id match need not.
+  const existingWork = findWork({ type: r.type || '', title: r.title, year: r.year })
   if (r.external_key) {
     const dupe = get('SELECT id FROM recs WHERE external_key = ?', r.external_key)
     if (dupe) { summary.entriesSkipped++; return }
@@ -199,10 +215,11 @@ function applyRec(r, source, summary) {
     const logged = get('SELECT id FROM entries WHERE work_id = ?', existingWork.id)
     if (logged) { summary.entriesSkipped++; return }
   }
-  const dupeTitle = get(
-    "SELECT id FROM recs WHERE lower(title) = ? AND ifnull(type,'') = ? AND status = 'open'",
-    String(r.title).toLowerCase(), r.type || '',
-  )
+  // The same title from another year is another film, not a duplicate.
+  const dupeTitle = all(
+    "SELECT title, year FROM recs WHERE lower(title) = lower(?) AND ifnull(type,'') = ? AND status = 'open'",
+    String(r.title), r.type || '',
+  ).some((n) => yearsAgree(noteYear(n), noteYear(r)))
   if (dupeTitle) { summary.entriesSkipped++; return }
 
   run(
@@ -231,16 +248,4 @@ function applyList(r, work, summary) {
     list.id, work.id, r.position || 0, r.note || null,
   )
   summary.listsTouched.add(name)
-}
-
-function findExistingWork(r) {
-  if (!r.title) return undefined
-  const norm = normaliseTitle(r.title)
-  // An audiobook of a book you already have is that same book.
-  const type = r.type === 'audiobook' ? 'book' : (r.type || '')
-  // Through the stored normalised title and its index — the same scan that
-  // made a six-thousand-row import quadratic was still here on the
-  // recommendations path, once per imported watchlist row.
-  const rows = all('SELECT id, title, year, poster_url FROM works WHERE type = ? AND norm_title = ?', type, norm)
-  return rows.find((w) => !r.year || !w.year || Math.abs(w.year - r.year) <= 1)
 }

@@ -1,5 +1,5 @@
 import { record, keyFor } from '../importers/shared.js'
-import { normaliseTitle } from '../lib/util.js'
+import { titleIdent } from '../lib/util.js'
 
 /**
  * Steam needs only a Web API key and your SteamID — no OAuth — and gives
@@ -107,7 +107,7 @@ export async function sync({ config, options = {} }) {
       progress: minutes >= 60 ? `${Math.round(minutes / 60)} h played` : `${minutes} min played`,
       runtime: minutes,
       merge: true,
-      external_key: keyFor('steam', 'played', [String(g.appid) || normaliseTitle(g.name)]),
+      external_key: keyFor('steam', 'played', [String(g.appid) || titleIdent(g.name)]),
     })
   }).filter(Boolean)
 }

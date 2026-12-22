@@ -1,4 +1,4 @@
-import { parseDate, parseRating, parseYear, splitPeople, normaliseTitle } from '../lib/util.js'
+import { parseDate, parseRating, parseYear, splitPeople, titleIdent } from '../lib/util.js'
 import { pick, columnIndex } from '../lib/csv.js'
 
 /**
@@ -55,7 +55,7 @@ export function parseEpisodeTitle(raw) {
 export function rollUpEpisodes(rows, { source }) {
   const byKey = new Map()
   for (const row of rows) {
-    const key = `${normaliseTitle(row.title)}|${row.season ?? ''}`
+    const key = `${titleIdent(row.title)}|${row.season ?? ''}`
     const prev = byKey.get(key)
     if (!prev) {
       byKey.set(key, { ...row, episodeCount: 1 })
@@ -73,7 +73,7 @@ export function rollUpEpisodes(rows, { source }) {
     return record({
       ...rest,
       progress: [seasonLabel, episodeCount > 1 ? `${episodeCount} episodes` : null].filter(Boolean).join(' · ') || null,
-      external_key: `${source}:tv:${normaliseTitle(rest.title)}:${rest.season ?? 'x'}`,
+      external_key: `${source}:tv:${titleIdent(rest.title)}:${rest.season ?? 'x'}`,
     })
   })
 }

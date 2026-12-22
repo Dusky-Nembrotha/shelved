@@ -1,5 +1,5 @@
 import { parseCsvObjects, columnIndex, pick, hasAnyColumn } from '../lib/csv.js'
-import { parseDate, parseRating, parseYear, splitPeople, normaliseTitle } from '../lib/util.js'
+import { parseDate, parseRating, parseYear, splitPeople, titleIdent } from '../lib/util.js'
 import { record, keyFor } from './shared.js'
 
 export const id = 'goodreads'
@@ -76,7 +76,7 @@ export function parse(files) {
           note: notes || review,
           source_url: base.metadata.goodreads_url,
           added_at: dateAdded,
-          external_key: keyFor('goodreads', 'toread', [bookId || normaliseTitle(title)]),
+          external_key: keyFor('goodreads', 'toread', [bookId || titleIdent(title)]),
         }))
         continue
       }
@@ -96,7 +96,7 @@ export function parse(files) {
         consumed_on: status === 'completed' ? dateRead || null : null,
         is_repeat: readCount > 1,
         progress: readCount > 1 ? `Read ${readCount}×` : null,
-        external_key: keyFor('goodreads', 'shelf', [bookId || normaliseTitle(title)]),
+        external_key: keyFor('goodreads', 'shelf', [bookId || titleIdent(title)]),
       }))
     }
   }

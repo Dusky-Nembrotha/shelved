@@ -1,5 +1,5 @@
 import { record, keyFor, rollUpEpisodes } from '../importers/shared.js'
-import { normaliseTitle } from '../lib/util.js'
+import { titleIdent } from '../lib/util.js'
 import { fetchText } from '../lib/fetchv4.js'
 
 /**
@@ -326,7 +326,7 @@ export async function sync({ config, tokens, options = {} }) {
           const stars = starsOf(item.userRating)
           if (stars == null) continue
           const type = section.type === 'show' ? 'tv' : 'film'
-          ratings.set(`${type}|${normaliseTitle(item.title)}`, stars)
+          ratings.set(`${type}|${titleIdent(item.title)}`, stars)
         }
       }
     } catch { /* ratings are a bonus; a history-only sync is still worth having */ }
@@ -346,11 +346,11 @@ export async function sync({ config, tokens, options = {} }) {
         title,
         year: row.year ?? cleaned.year ?? null,
         consumed_on: day,
-        rating: ratings.get(`film|${normaliseTitle(title)}`) ?? null,
+        rating: ratings.get(`film|${titleIdent(title)}`) ?? null,
         metadata: { source: 'plex', plex_rating_key: row.ratingKey ?? null },
         // One watch per title per day: a film restarted after a break is not
         // two viewings, but a genuine rewatch months later is.
-        external_key: keyFor('plex', 'film', [normaliseTitle(title), day || '']),
+        external_key: keyFor('plex', 'film', [titleIdent(title), day || '']),
       }))
     } else if (row.type === 'episode') {
       const show = cleanTitle(row.grandparentTitle || row.parentTitle).title
@@ -361,7 +361,7 @@ export async function sync({ config, tokens, options = {} }) {
         season: row.parentIndex ?? null,
         episode: row.index ?? null,
         consumed_on: day,
-        rating: ratings.get(`tv|${normaliseTitle(show)}`) ?? null,
+        rating: ratings.get(`tv|${titleIdent(show)}`) ?? null,
         metadata: { source: 'plex' },
       })
     }
@@ -404,7 +404,7 @@ export async function sync({ config, tokens, options = {} }) {
               title: cleaned.title,
               year: item.year ?? cleaned.year ?? null,
               recommender: 'On your Plex server',
-              external_key: keyFor('plex', 'shelf', [normaliseTitle(cleaned.title)]),
+              external_key: keyFor('plex', 'shelf', [titleIdent(cleaned.title)]),
             }))
             continue
           }
@@ -423,7 +423,7 @@ export async function sync({ config, tokens, options = {} }) {
              * is missing, not to claim a second viewing.
              */
             merge: true,
-            external_key: keyFor('plex', 'library', [normaliseTitle(cleaned.title)]),
+            external_key: keyFor('plex', 'library', [titleIdent(cleaned.title)]),
           }))
         }
       }
@@ -433,7 +433,7 @@ export async function sync({ config, tokens, options = {} }) {
   const records = [...films, ...rollUpEpisodes(episodeRows, { source: 'plex' })]
 
   // Anything rated in Plex but never played still belongs in the library.
-  const seen = new Set(records.map((r) => `${r.type}|${normaliseTitle(r.title)}`))
+  const seen = new Set(records.map((r) => `${r.type}|${titleIdent(r.title)}`))
   for (const [key, stars] of ratings) {
     if (seen.has(key)) continue
     const [type, title] = [key.slice(0, key.indexOf('|')), key.slice(key.indexOf('|') + 1)]

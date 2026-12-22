@@ -1,5 +1,5 @@
 import { fetchJson } from '../lib/http.js'
-import { normaliseTitle, parseYear, splitPeople, uniqueBy } from '../lib/util.js'
+import { normaliseTitle, titleIdent, parseYear, splitPeople, uniqueBy } from '../lib/util.js'
 
 /**
  * Keyless fallback for films (and games, and anything else). Wikipedia hosts
@@ -254,7 +254,7 @@ export async function topViews({ days = 2, project = 'en.wikipedia' } = {}) {
       for (const a of data.items?.[0]?.articles || []) {
         // Wikipedia's own furniture dwarfs every article on the list.
         if (/^(Main_Page|Special:|Wikipedia:|Portal:|Help:|Category:|Talk:)/.test(a.article)) continue
-        const key = normaliseTitle(cleanTitle(String(a.article).replace(/_/g, ' ')))
+        const key = titleIdent(cleanTitle(String(a.article).replace(/_/g, ' ')))
         if (!key) continue
         views.set(key, (views.get(key) || 0) + (a.views || 0))
       }

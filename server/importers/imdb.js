@@ -1,5 +1,5 @@
 import { parseCsvObjects, columnIndex, pick, hasAnyColumn } from '../lib/csv.js'
-import { parseDate, parseRating, parseYear, splitPeople, normaliseTitle } from '../lib/util.js'
+import { parseDate, parseRating, parseYear, splitPeople, titleIdent } from '../lib/util.js'
 import { record, keyFor } from './shared.js'
 
 export const id = 'imdb'
@@ -59,7 +59,7 @@ export function parse(files) {
           listName,
           recommender: 'IMDb watchlist',
           source_url: base.metadata.imdb_url,
-          external_key: keyFor('imdb', listName ? 'list' : 'watchlist', [listName, imdbId || normaliseTitle(title)]),
+          external_key: keyFor('imdb', listName ? 'list' : 'watchlist', [listName, imdbId || titleIdent(title)]),
         }))
         continue
       }
@@ -70,7 +70,7 @@ export function parse(files) {
         rating: parseRating(yourRating, 10),
         consumed_on: parseDate(pick(row, ['Date Rated'], idx)),
         merge: true,
-        external_key: keyFor('imdb', 'rating', [imdbId || normaliseTitle(title)]),
+        external_key: keyFor('imdb', 'rating', [imdbId || titleIdent(title)]),
       }))
     }
   }

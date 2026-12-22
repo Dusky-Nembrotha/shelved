@@ -1,5 +1,5 @@
 import { parseCsvObjects, columnIndex, pick, hasAnyColumn } from '../lib/csv.js'
-import { parseDate, normaliseTitle } from '../lib/util.js'
+import { parseDate, titleIdent } from '../lib/util.js'
 import { record, keyFor } from './shared.js'
 
 export const id = 'lastfm'
@@ -60,7 +60,7 @@ export function parse(files, opts = {}) {
     for (const r of rows) {
       if (!r.artist || !r.track) continue
       const albumTitle = r.album || r.track
-      const key = `${normaliseTitle(r.artist)}|${normaliseTitle(albumTitle)}`
+      const key = `${titleIdent(r.artist)}|${titleIdent(albumTitle)}`
       const date = /^\d{9,10}$/.test(String(r.date))
         ? new Date(Number(r.date) * 1000).toISOString().slice(0, 10)
         : parseDate(r.date)
@@ -82,6 +82,6 @@ export function parse(files, opts = {}) {
       consumed_on: a.last,
       progress: `${a.plays} scrobbles`,
       metadata: { play_count: a.plays, distinct_tracks: a.tracks.size, source: 'lastfm' },
-      external_key: keyFor('lastfm', 'album', [normaliseTitle(a.artist), normaliseTitle(a.title)]),
+      external_key: keyFor('lastfm', 'album', [titleIdent(a.artist), titleIdent(a.title)]),
     }))
 }

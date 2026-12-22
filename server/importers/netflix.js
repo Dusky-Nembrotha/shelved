@@ -1,5 +1,5 @@
 import { parseCsvObjects, columnIndex, pick, hasColumns } from '../lib/csv.js'
-import { parseDate, normaliseTitle } from '../lib/util.js'
+import { parseDate, titleIdent } from '../lib/util.js'
 import { record, keyFor, parseEpisodeTitle, rollUpEpisodes } from './shared.js'
 
 export const id = 'netflix'
@@ -67,7 +67,7 @@ function showCounts(rawTitles) {
   for (const raw of rawTitles) {
     const split = splitTitle(raw)
     if (!split) continue
-    const key = normaliseTitle(split.show)
+    const key = titleIdent(split.show)
     counts.set(key, (counts.get(key) || 0) + 1)
   }
   return counts
@@ -105,7 +105,7 @@ export function parse(files) {
     }
 
     const split = splitTitle(raw)
-    const repeated = split ? (counts.get(normaliseTitle(split.show)) || 0) >= 3 : false
+    const repeated = split ? (counts.get(titleIdent(split.show)) || 0) >= 3 : false
     if (split && (EPISODE_TAIL.test(split.tail) || repeated)) {
       // Season unknown: everything lands under one entry for the show, which
       // is the honest reading of what the export actually says.
@@ -131,7 +131,7 @@ export function parse(files) {
         screen_type_unknown: true,
         ...(split && AMBIGUOUS_TAIL.test(split.tail) ? { show_candidate: split.show } : {}),
       },
-      external_key: keyFor('netflix', 'film', [normaliseTitle(raw), date || '']),
+      external_key: keyFor('netflix', 'film', [titleIdent(raw), date || '']),
     }))
   }
 
